@@ -7,7 +7,7 @@ and aarch64.
 |---|---|
 | `loader/` | Java only: finds a library, unpacks it and loads it once (`NativeLibrary`) |
 | `freetype-msdfgen-harfbuzz/` | FreeType, MSDFgen, HarfBuzz and the OpenType sanitiser, for text |
-| `desktop/` | The system clipboard by format (`DesktopClipboard`), and drags in and out (`DesktopDrag`). Windows so far |
+| `desktop/` | The system clipboard by format (`DesktopClipboard`: Windows and macOS), and drags in and out (`DesktopDrag`: Windows) |
 
 ```bash
 ./gradlew build                                                      # every module's tests, on this system

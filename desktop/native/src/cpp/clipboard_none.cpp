@@ -1,5 +1,5 @@
 // The systems that aren't written yet
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include "desktop.h"
 
 namespace desktop {

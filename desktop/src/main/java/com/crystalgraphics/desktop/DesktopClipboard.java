@@ -28,7 +28,7 @@ import java.util.Map;
  *       the clipboard over.</li>
  *   <li>Another program can hold the clipboard. A read then answers nothing and a write {@code false}.</li>
  *   <li>Nothing over 256 MiB is read.</li>
- *   <li>Windows so far; elsewhere {@link #isAvailable()} is {@code false}.</li>
+ *   <li>Windows and macOS; elsewhere {@link #isAvailable()} is {@code false}.</li>
  * </ul>
  */
 public final class DesktopClipboard {
