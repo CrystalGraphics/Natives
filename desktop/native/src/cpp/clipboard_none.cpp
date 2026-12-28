@@ -12,5 +12,25 @@ bool write(const std::vector<Form>&) { return false; }
 std::string isolate() { return ""; }
 std::string station() { return ""; }
 
+bool watch(intptr_t, Target* target) {
+    delete target;
+    return false;
+}
+
+void unwatch(intptr_t) {
+}
+
+int drag(const std::vector<Form>&, int, void (*)(void*), void*) {
+    return 0;
+}
+
+intptr_t testWindow() {
+    return 0;
+}
+
+int testDrop(intptr_t, const std::vector<Form>&, int, int, int) {
+    return 0;
+}
+
 }
 #endif

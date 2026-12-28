@@ -21,7 +21,7 @@ final class NativeDesktop {
                     LIBRARY.ensureLoaded();
                     available = supported();
                 } catch (UnsatisfiedLinkError | UnsupportedOperationException e) {
-                    System.err.println("[CrystalGraphics Natives] No clipboard library: " + e.getMessage());
+                    System.err.println("[CrystalGraphics Natives] No desktop library: " + e.getMessage());
                 }
             }
         }
@@ -37,6 +37,20 @@ final class NativeDesktop {
     static native byte[] read(String format);
 
     static native boolean write(String[] formats, byte[][] data);
+
+    static native boolean watch(long window, DesktopDrag.Bridge bridge);
+
+    static native void unwatch(long window);
+
+    static native byte[] dragged(long target, String format);
+
+    static native int drag(String[] formats, byte[][] data, int allowed, Runnable during);
+
+    /** A hidden window of the calling thread's, for tests. */
+    static native long testWindow();
+
+    /** What another program dragging {@code formats} to the window would see done: the effect, or -1 unwatched. */
+    static native int testDrop(long window, String[] formats, byte[][] data, int x, int y, int allowed);
 
     /**
      * Moves this process to a window station of its own, whose clipboard nothing else sees, and returns its name.

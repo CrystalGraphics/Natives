@@ -16,6 +16,116 @@ static std::string name(JNIEnv* env, jstring s) {
 
 #define NATIVE(type, method) extern "C" JNIEXPORT type JNICALL Java_com_crystalgraphics_desktop_NativeDesktop_##method
 
+static jobjectArray strings(JNIEnv* env, const std::vector<std::string>& all) {
+    jobjectArray out = env->NewObjectArray((jsize) all.size(), env->FindClass("java/lang/String"), nullptr);
+    for (size_t i = 0; out && i < all.size(); i++) {
+        jstring each = env->NewStringUTF(all[i].c_str());
+        env->SetObjectArrayElement(out, (jsize) i, each);
+        env->DeleteLocalRef(each);
+    }
+    return out;
+}
+
+static jbyteArray array(JNIEnv* env, const desktop::Bytes& bytes) {
+    jbyteArray out = env->NewByteArray((jsize) bytes.size());
+    if (out && !bytes.empty()) env->SetByteArrayRegion(out, 0, (jsize) bytes.size(), (const jbyte*) bytes.data());
+    return out;
+}
+
+static std::vector<desktop::Form> forms(JNIEnv* env, jobjectArray formats, jobjectArray data) {
+    std::vector<desktop::Form> out(env->GetArrayLength(formats));
+    for (size_t i = 0; i < out.size(); i++) {
+        jstring format = (jstring) env->GetObjectArrayElement(formats, (jsize) i);
+        jbyteArray bytes = (jbyteArray) env->GetObjectArrayElement(data, (jsize) i);
+        out[i].format = name(env, format);
+        out[i].data.resize(env->GetArrayLength(bytes));
+        if (!out[i].data.empty()) {
+            env->GetByteArrayRegion(bytes, 0, (jsize) out[i].data.size(), (jbyte*) out[i].data.data());
+        }
+        env->DeleteLocalRef(format);
+        env->DeleteLocalRef(bytes);
+    }
+    return out;
+}
+
+namespace {
+
+/** Calls made by the system arrive on the thread that pumps the window, which is one of Java's. */
+struct JavaTarget : desktop::Target {
+    JavaVM* vm;
+    jobject bridge;
+    desktop::Incoming* current;
+
+    JavaTarget(JNIEnv* env, jobject target) : vm(nullptr), bridge(env->NewGlobalRef(target)), current(nullptr) {
+        env->GetJavaVM(&vm);
+    }
+
+    ~JavaTarget() {
+        JNIEnv* env = here();
+        if (env) env->DeleteGlobalRef(bridge);
+    }
+
+    JNIEnv* here() {
+        void* env = nullptr;
+        return vm->GetEnv(&env, JNI_VERSION_1_6) == JNI_OK ? (JNIEnv*) env : nullptr;
+    }
+
+    int call(const char* method, desktop::Incoming& drag) {
+        JNIEnv* env = here();
+        if (!env) return 0;
+        current = &drag;
+        jmethodID id = env->GetMethodID(env->GetObjectClass(bridge), method, "(J[Ljava/lang/String;IIII)I");
+        jobjectArray formats = strings(env, drag.formats());
+        jint effect = id ? env->CallIntMethod(bridge, id, (jlong) (intptr_t) this, formats, (jint) drag.x,
+                (jint) drag.y, (jint) drag.allowed, (jint) drag.keys) : 0;
+        current = nullptr;
+        env->DeleteLocalRef(formats);
+        // Nothing may throw back into the system's drag loop
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            return 0;
+        }
+        return effect;
+    }
+
+    int over(desktop::Incoming& drag) {
+        return call("over", drag);
+    }
+
+    int drop(desktop::Incoming& drag) {
+        return call("drop", drag);
+    }
+
+    void leave() {
+        JNIEnv* env = here();
+        if (!env) return;
+        jmethodID id = env->GetMethodID(env->GetObjectClass(bridge), "leave", "()V");
+        if (id) env->CallVoidMethod(bridge, id);
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
+    }
+};
+
+struct Tick {
+    JNIEnv* env;
+    jobject runnable;
+};
+
+void tick(void* context) {
+    Tick* each = (Tick*) context;
+    jmethodID run = each->env->GetMethodID(each->env->GetObjectClass(each->runnable), "run", "()V");
+    if (run) each->env->CallVoidMethod(each->runnable, run);
+    if (each->env->ExceptionCheck()) {
+        each->env->ExceptionDescribe();
+        each->env->ExceptionClear();
+    }
+}
+
+}
+
 NATIVE(jboolean, supported)(JNIEnv*, jclass) {
     return desktop::supported();
 }
@@ -25,39 +135,45 @@ NATIVE(jlong, sequence)(JNIEnv*, jclass) {
 }
 
 NATIVE(jobjectArray, formats)(JNIEnv* env, jclass) {
-    std::vector<std::string> formats = desktop::formats();
-    jobjectArray out = env->NewObjectArray((jsize) formats.size(), env->FindClass("java/lang/String"), nullptr);
-    for (size_t i = 0; out && i < formats.size(); i++) {
-        jstring each = env->NewStringUTF(formats[i].c_str());
-        env->SetObjectArrayElement(out, (jsize) i, each);
-        env->DeleteLocalRef(each);
-    }
-    return out;
+    return strings(env, desktop::formats());
 }
 
 NATIVE(jbyteArray, read)(JNIEnv* env, jclass, jstring format) {
     desktop::Bytes bytes;
-    if (!format || !desktop::read(name(env, format), bytes)) return nullptr;
-    jbyteArray out = env->NewByteArray((jsize) bytes.size());
-    if (out && !bytes.empty()) env->SetByteArrayRegion(out, 0, (jsize) bytes.size(), (const jbyte*) bytes.data());
-    return out;
+    return format && desktop::read(name(env, format), bytes) ? array(env, bytes) : nullptr;
 }
 
 NATIVE(jboolean, write)(JNIEnv* env, jclass, jobjectArray formats, jobjectArray data) {
-    std::vector<desktop::Form> forms(env->GetArrayLength(formats));
-    for (size_t i = 0; i < forms.size(); i++) {
-        jstring format = (jstring) env->GetObjectArrayElement(formats, (jsize) i);
-        jbyteArray bytes = (jbyteArray) env->GetObjectArrayElement(data, (jsize) i);
-        if (!format || !bytes) return false;
-        forms[i].format = name(env, format);
-        forms[i].data.resize(env->GetArrayLength(bytes));
-        if (!forms[i].data.empty()) {
-            env->GetByteArrayRegion(bytes, 0, (jsize) forms[i].data.size(), (jbyte*) forms[i].data.data());
-        }
-        env->DeleteLocalRef(format);
-        env->DeleteLocalRef(bytes);
-    }
-    return desktop::write(forms);
+    return desktop::write(forms(env, formats, data));
+}
+
+NATIVE(jboolean, watch)(JNIEnv* env, jclass, jlong window, jobject bridge) {
+    return desktop::watch((intptr_t) window, new JavaTarget(env, bridge));
+}
+
+NATIVE(void, unwatch)(JNIEnv*, jclass, jlong window) {
+    desktop::unwatch((intptr_t) window);
+}
+
+/** Only while the call that gave {@code target} is running. */
+NATIVE(jbyteArray, dragged)(JNIEnv* env, jclass, jlong target, jstring format) {
+    JavaTarget* from = (JavaTarget*) (intptr_t) target;
+    desktop::Bytes bytes;
+    return from->current && from->current->read(name(env, format), bytes) ? array(env, bytes) : nullptr;
+}
+
+NATIVE(jint, drag)(JNIEnv* env, jclass, jobjectArray formats, jobjectArray data, jint allowed, jobject during) {
+    Tick each = {env, during};
+    return desktop::drag(forms(env, formats, data), allowed, during ? tick : nullptr, &each);
+}
+
+NATIVE(jlong, testWindow)(JNIEnv*, jclass) {
+    return (jlong) desktop::testWindow();
+}
+
+NATIVE(jint, testDrop)(JNIEnv* env, jclass, jlong window, jobjectArray formats, jobjectArray data, jint x, jint y,
+        jint allowed) {
+    return desktop::testDrop((intptr_t) window, forms(env, formats, data), x, y, allowed);
 }
 
 NATIVE(jstring, isolate)(JNIEnv* env, jclass) {
