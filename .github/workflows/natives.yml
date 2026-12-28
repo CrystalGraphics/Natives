@@ -30,5 +30,6 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: actions/download-artifact@v4
         with: { name: natives }
-      - run: ./gradlew test
+      # The X11 clipboard needs a display
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}./gradlew test
         shell: bash

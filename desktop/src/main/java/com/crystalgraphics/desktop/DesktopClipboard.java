@@ -28,7 +28,9 @@ import java.util.Map;
  *       the clipboard over.</li>
  *   <li>Another program can hold the clipboard. A read then answers nothing and a write {@code false}.</li>
  *   <li>Nothing over 256 MiB is read.</li>
- *   <li>Windows and macOS; elsewhere {@link #isAvailable()} is {@code false}.</li>
+ *   <li>Windows, macOS and X11 (a Wayland session through XWayland); with no display {@link #isAvailable()} is
+ *       {@code false}.</li>
+ *   <li>On X11 what was written is gone once the program exits, unless a clipboard manager kept it.</li>
  * </ul>
  */
 public final class DesktopClipboard {
