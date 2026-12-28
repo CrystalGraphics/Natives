@@ -3,7 +3,7 @@ plugins {
 }
 
 // Only apply maven-publish when building standalone (not as a subproject of CrystalGraphics)
-val isStandalone = rootProject.name == project.name
+val isStandalone = rootProject.name == "natives"
 if (isStandalone) {
     apply(plugin = "maven-publish")
 }
@@ -26,11 +26,17 @@ repositories {
 }
 
 dependencies {
+    api(project(":loader"))
     testImplementation("junit:junit:4.13.2")
 }
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
+}
+
+// The older sources' javadoc doesn't pass lint, which mustn't fail a release
+tasks.withType<Javadoc> {
+    (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
 }
 
 tasks.jar {
@@ -106,4 +112,4 @@ if (isStandalone) {
 }
 
 // Zig-based cross-platform native build system (see native-build.gradle.kts)
-apply(from = "native-build.gradle.kts")
+apply(from = "../native-build.gradle.kts")

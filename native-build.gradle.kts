@@ -1,10 +1,10 @@
 // =============================================================================
 // native-build.gradle.kts — Generic Zig-based cross-platform native build system
 // =============================================================================
-// Library-agnostic: all library definitions live in gradle.properties.
-// The build iterates nativeBuild.libraries, compiles each, and links into one shared lib.
+// Shared by every module: each names its libraries in its own gradle.properties, and they are compiled
+// and linked into one shared library. Zig and the JNI headers are shared too.
 //
-// Applied via: apply(from = "native-build.gradle.kts") in build.gradle.kts
+// Applied via: apply(from = "../native-build.gradle.kts") in a module's build.gradle.kts
 // =============================================================================
 @file:Suppress("DEPRECATION")
 import java.net.URL
@@ -37,10 +37,12 @@ val libraryNames: List<String> = (findProperty("nativeBuild.libraries") as? Stri
 // =============================================================================
 
 val nativeBuildDir = layout.buildDirectory.dir("native-build").get().asFile
-val zigDir = File(nativeBuildDir, "zig")
+// The repository, which is not the root project where another build includes these modules
+val nativesRepo: File = projectDir.parentFile
+val zigDir = File(nativesRepo, "build/zig")
 val depsDir = File(nativeBuildDir, "deps")
 val objDir = File(nativeBuildDir, "obj")
-val jniIncludeDir = file("include/jni")
+val jniIncludeDir = File(nativesRepo, "include/jni")
 val nativesOutputDir = file(findProperty("nativeBuild.outputDir") as? String?: "src/main/resources/natives")
 
 // =============================================================================
@@ -608,6 +610,9 @@ tasks.register("buildNatives") {
         logger.lifecycle("Flags:    $cOptLevel $cDebugLevel $cppStandard")
         logger.lifecycle("Output:   $libraryName")
 
+        // One compiler process a file, half the cores at a time: a build of five platforms is minutes of them
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() / 2))
+
         for (zigTarget in nativeTargets) {
             logger.lifecycle("")
             logger.lifecycle("==== Building: $zigTarget ====")
@@ -650,7 +655,7 @@ tasks.register("buildNatives") {
                 val defineFlags = lib.defines.map { d -> "-D$d" }
 
                 // Compile each source file
-                val objects = files.map { srcFile ->
+                val compiles = files.map { srcFile ->
                     // Generate unique obj name: prefix + parent-dir + filename
                     val parentHint = srcFile.parentFile?.name?.let { if (it == "." || it == "cpp" || it == "src") "" else "${it}_" } ?: ""
                     val obj = File(tgtObjDir, "${lib.objPrefix}${parentHint}${srcFile.nameWithoutExtension}.o")
@@ -666,9 +671,9 @@ tasks.register("buildNatives") {
                     cmd.addAll(listOf("-o", obj.absolutePath, srcFile.absolutePath))
                     for (inc in includeDirs) { cmd.add("-I"); cmd.add(inc.absolutePath) }
 
-                    runCommand(cmd, logger = logger)
-                    obj
+                    java.util.concurrent.Callable { runCommand(cmd, logger = logger); obj }
                 }
+                val objects = pool.invokeAll(compiles).map { it.get() }
                 allObjects.addAll(objects)
                 logger.lifecycle("    ${objects.size} ${if (lib.type == "c") "C" else "C++"} files")
             }
@@ -681,10 +686,14 @@ tasks.register("buildNatives") {
                 "-o", outputFile.absolutePath
             )
             for (obj in allObjects) linkCmd.add(obj.absolutePath)
+            val system = listOf("windows", "macos", "linux").first { zigTarget.contains(it) }
+            linkCmd.addAll((findProperty("nativeBuild.link.$system") as? String)?.split(",")?.map { it.trim() } ?: emptyList())
             runCommand(linkCmd, logger = logger)
 
             logger.lifecycle("${project.relativePath(nativesOutputDir)}\\${zigTarget}\\ => ${outputFile.name} (${outputFile.length() / 1024} KB)")
         }
+
+        pool.shutdown()
 
         // Clean Windows debug artifacts
         nativesOutputDir.walk().filter { it.extension in listOf("pdb", "lib") }.forEach { it.delete() }

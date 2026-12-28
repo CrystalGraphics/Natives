@@ -12,9 +12,9 @@ out/
 .settings/
 
 # Native build artifacts
-native/freetype-msdfgen-harfbuzz-jni/build/
-native/freetype-msdfgen-harfbuzz-jni/msdfgen/
-native/freetype-msdfgen-harfbuzz-jni/cmake-build-*/
+**/native/*/build/
+**/native/*/msdfgen/
+**/native/*/cmake-build-*/
 
 # OS
 .DS_Store
@@ -22,6 +22,6 @@ Thumbs.db
 
 
 # Compiled native libraries (keep in resources for distribution)
-# native/freetype-msdfgen-harfbuzz-jni/*.dll
-# native/freetype-msdfgen-harfbuzz-jni/*.so
-# native/freetype-msdfgen-harfbuzz-jni/*.dylib
+# **/native/*/*.dll
+# **/native/*/*.so
+# **/native/*/*.dylib
