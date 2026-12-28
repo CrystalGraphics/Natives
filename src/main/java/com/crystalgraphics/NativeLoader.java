@@ -1,9 +1,16 @@
 package com.crystalgraphics;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -12,7 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <h3>Loading Strategy (waterfall):</h3>
  * <ol>
  *   <li><strong>System property</strong>: {@code -Dfreetype.harfbuzz.native.path=/path/to/dir}</li>
- *   <li><strong>Classpath natives</strong>: Extracted from JAR resources under {@code /natives/{platform}/}</li>
+ *   <li><strong>Classpath natives</strong>: the JAR resource under {@code /natives/{platform}/}, unpacked once into the temp
+ *       folder and shared by every later run</li>
  *   <li><strong>System library path</strong>: {@code java.library.path} / OS default locations</li>
  * </ol>
  *
@@ -187,49 +195,61 @@ public final class NativeLoader {
             throw new UnsatisfiedLinkError(
                     "Native library not found in classpath: " + resourcePath);
         }
-        System.err.println(LOG_PREFIX + "Resource FOUND, extracting...");
-
-        File tempDir = createTempDirectory();
-        File tempFile = new File(tempDir, getLibraryFileName());
-        tempFile.deleteOnExit();
-        tempDir.deleteOnExit();
-
-        FileOutputStream out = null;
-        int totalBytes = 0;
+        byte[] library = read(in);
+        File file = extracted(library);
+        System.err.println(LOG_PREFIX + "Library file: " + file.getAbsolutePath() + " (" + library.length + " bytes)");
         try {
-            out = new FileOutputStream(tempFile);
-            byte[] buffer = new byte[8192];
-            int bytesRead;
-            while ((bytesRead = in.read(buffer)) != -1) {
-                out.write(buffer, 0, bytesRead);
-                totalBytes += bytesRead;
-            }
-        } finally {
-            if (out != null) {
-                out.close();
-            }
-            in.close();
-        }
-        System.err.println(LOG_PREFIX + "Extracted " + totalBytes + " bytes to " + tempFile.getAbsolutePath());
-        System.err.println(LOG_PREFIX + "File size on disk: " + tempFile.length());
-
-        try {
-            System.load(tempFile.getAbsolutePath());
+            System.load(file.getAbsolutePath());
             System.err.println(LOG_PREFIX + "System.load() SUCCEEDED");
         } catch (UnsatisfiedLinkError e) {
             System.err.println(LOG_PREFIX + "System.load() FAILED: " + e.getMessage());
             throw e;
         }
     }
-    private static File createTempDirectory() throws IOException {
-        File tempFile = File.createTempFile("freetype_msdfgen_harfbuzz_jni_", "");
-        if (!tempFile.delete()) {
-            throw new IOException("Could not delete temp file: " + tempFile);
+
+    /**
+     * The library as a file, in a temp folder named for its contents, so every run shares one copy. Windows can't delete
+     * a library while it's loaded, so a copy for each run would stay behind.
+     */
+    private static File extracted(byte[] library) throws IOException {
+        Path folder = Files.createDirectories(Paths.get(System.getProperty("java.io.tmpdir"), LIBRARY_NAME, digest(library)));
+        Path file = folder.resolve(getLibraryFileName());
+        if (holds(file, library)) return file.toFile();
+        // Whole or not there: another run may be looking for it
+        Path part = Files.createTempFile(folder, "part", ".tmp");
+        try {
+            Files.write(part, library);
+            Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            // Another run put it there first, and has it loaded
+            if (!holds(file, library)) throw e;
+        } finally {
+            Files.deleteIfExists(part);
         }
-        if (!tempFile.mkdir()) {
-            throw new IOException("Could not create temp directory: " + tempFile);
+        return file.toFile();
+    }
+
+    private static boolean holds(Path file, byte[] library) throws IOException {
+        return Files.isRegularFile(file) && Files.size(file) == library.length && Arrays.equals(Files.readAllBytes(file), library);
+    }
+
+    private static String digest(byte[] bytes) throws IOException {
+        try {
+            StringBuilder out = new StringBuilder();
+            for (byte each : MessageDigest.getInstance("SHA-256").digest(bytes)) out.append(String.format("%02x", each));
+            return out.substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e);
         }
-        return tempFile;
+    }
+
+    private static byte[] read(InputStream in) throws IOException {
+        try (InputStream from = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[65536];
+            for (int count = from.read(buffer); count != -1; count = from.read(buffer)) out.write(buffer, 0, count);
+            return out.toByteArray();
+        }
     }
 
     /**
