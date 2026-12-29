@@ -40,7 +40,10 @@ import java.util.Map;
  *   <li>Nothing over 256 MiB is read.</li>
  *   <li>Windows, macOS and X11 (a Wayland session through XWayland); with no display, or
  *       {@code -Dcrystal.desktop=false}, {@link #isAvailable()} is {@code false} and every call does nothing.</li>
- *   <li>On X11 what was written is gone once the program exits, unless a clipboard manager kept it.</li>
+ *   <li>On X11 what was written is handed to the session's clipboard manager as the program exits; with no
+ *       manager it goes with the program.</li>
+ *   <li>On X11 an owner that doesn't answer is waited on for 250 ms by {@link #formats()} and a second by
+ *       {@link #read}, once per content.</li>
  *   <li>Inside CrystalGraphics call {@code CgClipboard}, which uses this where it can and works where it can't.</li>
  * </ul>
  */
@@ -97,6 +100,17 @@ public final class DesktopClipboard {
             formats[i] = form.getKey();
             data[i++] = form.getValue();
         }
-        return NativeDesktop.write(formats, data);
+        boolean written = NativeDesktop.write(formats, data);
+        if (written) keepAtExit();
+        return written;
+    }
+
+    private static boolean keeping;
+
+    // X11 asks the writer for the content at every paste, so it has to be handed on before the process goes
+    private static synchronized void keepAtExit() {
+        if (keeping) return;
+        keeping = true;
+        Runtime.getRuntime().addShutdownHook(new Thread(NativeDesktop::persist, "crystal-clipboard-keep"));
     }
 }

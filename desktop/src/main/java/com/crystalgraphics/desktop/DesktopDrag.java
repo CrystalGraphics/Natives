@@ -9,7 +9,7 @@ import java.util.Map;
  * Drag and drop between a window of yours and other programs, natively, in the formats of {@link DesktopClipboard}:
  * {@link #watch} takes what they drop on the window, and {@link #start} drags content out of it.
  *
- * <p>Taking drops, with the window's native handle ({@code HWND} on Windows):</p>
+ * <p>Taking drops, with the window's native handle ({@code HWND} on Windows, the X11 {@code Window} on Linux):</p>
  *
  * <pre>{@code
  * DesktopDrag.watch(hwnd, new DesktopDrag.Target() {
@@ -24,6 +24,14 @@ import java.util.Map;
  * });
  * }</pre>
  *
+ * <p>X11 has no system loop that calls a window back, so hand the drags over once a frame; elsewhere the call does
+ * nothing:</p>
+ *
+ * <pre>{@code
+ * glfwPollEvents();
+ * DesktopDrag.pump();     // the Target's methods run in here
+ * }</pre>
+ *
  * <p>Dragging out, when the user has pressed and moved on something that can leave:</p>
  *
  * <pre>{@code
@@ -33,12 +41,15 @@ import java.util.Map;
  * }</pre>
  *
  * <ul>
- *   <li>Call both on the thread that pumps the window's events.</li>
+ *   <li>Call them all on the thread that pumps the window's events.</li>
  *   <li>{@link #start} returns when the user lets go. Its {@code during} is how the window keeps drawing.</li>
  *   <li>An {@link Incoming} is good only inside the call it was handed to.</li>
  *   <li>What a target refuses goes to whoever took the window's drops before it, and files to a window that
  *       asked for {@code WM_DROPFILES}.</li>
- *   <li>Windows so far; elsewhere {@link #watch} answers {@code false} and {@link #start} {@link #NONE}.</li>
+ *   <li>On X11 Escape cancels a drag, Shift asks for a move and Control with Shift for a link; a window's own
+ *       toolkit hears no drops while it is watched.</li>
+ *   <li>Windows and X11 (a native Wayland program is out of reach of an X11 window); elsewhere {@link #watch}
+ *       answers {@code false} and {@link #start} {@link #NONE}.</li>
  * </ul>
  */
 public final class DesktopDrag {
@@ -141,6 +152,11 @@ public final class DesktopDrag {
     /** Gives the window's drops back. Call it before the window goes. */
     public static void unwatch(long window) {
         if (DesktopClipboard.isAvailable()) NativeDesktop.unwatch(window);
+    }
+
+    /** Calls the watching targets with what has arrived. Once a frame; it costs nothing with no drag. */
+    public static void pump() {
+        if (DesktopClipboard.isAvailable()) NativeDesktop.pump();
     }
 
     /** Drags {@code forms} out, the best first, and answers what the receiver did with them. */

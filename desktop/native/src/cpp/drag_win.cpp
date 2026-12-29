@@ -392,6 +392,8 @@ intptr_t testWindow() {
 int testDrop(intptr_t handle, const std::vector<Form>& forms, int x, int y, int allowed) {
     IDropTarget* registered = (IDropTarget*) GetPropW((HWND) handle, L"OleDropTargetInterface");
     if (!registered) return -1;
+    // As a caller of COM does: the drop may unwatch
+    registered->AddRef();
     Offered* offered = new Offered();
     win::encode(forms, offered->natives);
     POINT point = {x, y};
@@ -408,6 +410,7 @@ int testDrop(intptr_t handle, const std::vector<Form>& forms, int x, int y, int 
         registered->Drop(offered, 0, at, &effect);
     }
     offered->Release();
+    registered->Release();
     return (int) effect;
 }
 

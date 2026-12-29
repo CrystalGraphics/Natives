@@ -22,18 +22,20 @@ Which formats it offers on each system, and how a drag behaves, follow **Chromiu
 
 | | Windows x64 | macOS x64, aarch64 | Linux x64, aarch64 (X11) |
 |---|---|---|---|
-| Text, HTML, PNG, SVG, your own MIME types | ✅ | built, never run | built, never run |
-| Files and folders (`text/uri-list`) | ✅ | built, never run | built, never run |
-| "These files were cut" | ✅ | no | built, never run |
-| A picture's raw pixels, for programs that take no PNG | ✅ | no (PNG only) | no (PNG only) |
-| Drops from other programs | ✅ | no | no |
-| Dragging out to other programs | ✅ | no | no |
+| Text, HTML, PNG, SVG, your own MIME types | ✅ | built, never run | ✅ |
+| Files and folders (`text/uri-list`) | ✅ | built, never run | ✅ |
+| "These files were cut" | ✅ | no | ✅ |
+| A picture's raw pixels, for programs that take no PNG | ✅ | no (PNG only) | ✅ |
+| Drops from other programs | ✅ | no | ✅ |
+| Dragging out to other programs | ✅ | no | ✅ |
 | File type and program icons | ✅ | ✅ | types only, from the icon theme |
 
 - **✅ means its tests pass there.** *Built, never run* means the binary compiles and ships, and nobody has run it on
   that system.
-- A Wayland session is reached through XWayland.
-- On X11, what a program copied is gone once it exits, unless a clipboard manager kept it.
+- A Wayland session is reached through XWayland, and a drag can't cross to or from a program that runs natively on
+  Wayland.
+- On X11 a program's copy is handed to the session's clipboard manager as it exits. The manager chooses what it keeps:
+  GNOME keeps text and drops a program's own formats.
 
 ## Using it
 
@@ -49,7 +51,14 @@ forms.put(DesktopClipboard.TEXT, "Five fangs".getBytes(StandardCharsets.UTF_8));
 DesktopClipboard.write(forms);
 ```
 
-Drops and drags are `DesktopDrag`, with the window's native handle (`HWND` on Windows); its javadoc has both.
+Drops and drags are `DesktopDrag`, with the window's native handle (`HWND` on Windows, the X11 `Window` on Linux):
+
+```java
+DesktopDrag.watch(window, target);                 // target.over, target.drop, target.leave
+
+glfwPollEvents();
+DesktopDrag.pump();                                // once a frame: X11 delivers drags here
+```
 
 - Call it on the thread that pumps the window's events.
 - `-Dcrystal.desktop=false` turns it off; `isAvailable()` is then `false`.
@@ -60,11 +69,12 @@ and `CgDragDrop`, which a UI reaches through `UiClipboard` and drag events.
 ## Building
 
 ```bash
-./gradlew :desktop:test            # on this system; its clipboard tests use a window station of their own, not yours
+./gradlew :desktop:test            # on this system; its clipboard tests use a clipboard of their own, not yours
+xvfb-run -a ./gradlew :desktop:test   # Linux: a private display, where the drag tests may move the pointer
 ./gradlew :desktop:buildNatives    # all five binaries, cross-compiled with Zig from one machine
 ```
 
-Sources are in `native/src/cpp`, one per system; the macOS and X11 files load their system libraries when they run, so
+Sources are in `native/src/cpp`, per system; the macOS and X11 files load their system libraries when they run, so
 no SDK or headers are needed to compile them. The binaries are committed under `src/main/resources/natives`.
 
 ## Licence

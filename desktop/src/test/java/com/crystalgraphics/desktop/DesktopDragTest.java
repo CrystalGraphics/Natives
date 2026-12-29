@@ -5,14 +5,15 @@ import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 /**
- * The window's drop target, called as another program's drag would call it: no pointer moves. Dragging out runs the
- * system's own loop on real input, so it's tried by hand.
+ * The window's drop target, called as another program's drag would call it: no pointer moves. Dragging out runs on
+ * real input; on X11 the test makes that input itself, elsewhere it's tried by hand.
  */
 public class DesktopDragTest {
 
@@ -25,7 +26,7 @@ public class DesktopDragTest {
         assumeTrue(window != 0);
     }
 
-    private static final class Recorder implements DesktopDrag.Target {
+    private static class Recorder implements DesktopDrag.Target {
         final List<String> seen = new ArrayList<>();
         int answer;
 
@@ -90,5 +91,45 @@ public class DesktopDragTest {
         }));
         assertEquals(DesktopDrag.NONE, dropText("boom"));
         DesktopDrag.unwatch(window);
+    }
+
+    @Test
+    public void aTargetMayUnwatchFromInsideItsOwnDrop() {
+        Recorder recorder = new Recorder() {
+            @Override
+            public int drop(DesktopDrag.Incoming drag) {
+                DesktopDrag.unwatch(window);
+                return super.drop(drag);
+            }
+        };
+        recorder.answer = DesktopDrag.COPY;
+        assertTrue(DesktopDrag.watch(window, recorder));
+        dropText("close");
+        assertTrue(recorder.seen.toString(), recorder.seen.contains("drop [text/plain] close"));
+        assertEquals("unwatched", -1, dropText("late"));
+    }
+
+    @Test
+    public void aDragOutIsTakenByTheWindowItIsLetGoOver() {
+        assumeTrue("linux".equalsIgnoreCase(System.getProperty("os.name")));
+        Recorder recorder = new Recorder();
+        recorder.answer = DesktopDrag.COPY;
+        assertTrue(DesktopDrag.watch(window, recorder));
+        assumeTrue("no XTest", NativeDesktop.testPointer(window, 20, 30, 1));
+        final int[] frames = {0};
+        int done = DesktopDrag.start(Collections.singletonMap(DesktopClipboard.TEXT, "out".getBytes(StandardCharsets.UTF_8)),
+                DesktopDrag.COPY | DesktopDrag.MOVE, new Runnable() {
+                    @Override
+                    public void run() {
+                        int frame = ++frames[0];
+                        if (frame == 3) NativeDesktop.testPointer(window, 40, 50, -1);
+                        // Let go once it has had time to hear the target; the second is in case the first is lost
+                        if (frame == 20 || frame == 400) NativeDesktop.testPointer(window, 40, 50, 0);
+                    }
+                });
+        DesktopDrag.unwatch(window);
+        assertEquals(recorder.seen.toString(), DesktopDrag.COPY, done);
+        assertTrue(recorder.seen.toString(), recorder.seen.contains("over 40,50"));
+        assertTrue(recorder.seen.toString(), recorder.seen.contains("drop [text/plain] out"));
     }
 }

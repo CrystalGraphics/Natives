@@ -48,6 +48,26 @@ final class NativeDesktop {
 
     static native byte[] icon(byte[] path, boolean real, int size);
 
+    /** Hands queued drags to their targets. X11's; nothing elsewhere. */
+    static native void pump();
+
+    /** Gives the clipboard to the system's manager before the process goes. X11's; nothing elsewhere. */
+    static native void persist();
+
+    // X11's tests: a second connection standing for another program, and the pointer.
+
+    static native long testPeer();
+
+    static native String[] testPeerTargets(long peer);
+
+    static native byte[] testPeerRead(long peer, String target);
+
+    static native boolean testPeerWrite(long peer, String[] formats, byte[][] data);
+
+    static native void testPeerHang(long peer, int ms);
+
+    static native boolean testPointer(long window, int x, int y, int button);
+
     /** A hidden window of the calling thread's, for tests. */
     static native long testWindow();
 

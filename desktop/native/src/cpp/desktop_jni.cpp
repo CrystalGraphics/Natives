@@ -167,6 +167,45 @@ NATIVE(jint, drag)(JNIEnv* env, jclass, jobjectArray formats, jobjectArray data,
     return desktop::drag(forms(env, formats, data), allowed, during ? tick : nullptr, &each);
 }
 
+NATIVE(void, pump)(JNIEnv*, jclass) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    desktop::pump();
+#endif
+}
+
+NATIVE(void, persist)(JNIEnv*, jclass) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    desktop::persist();
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+NATIVE(jlong, testPeer)(JNIEnv*, jclass) {
+    return (jlong) desktop::testPeer();
+}
+
+NATIVE(jobjectArray, testPeerTargets)(JNIEnv* env, jclass, jlong peer) {
+    return strings(env, desktop::testPeerTargets((intptr_t) peer));
+}
+
+NATIVE(jbyteArray, testPeerRead)(JNIEnv* env, jclass, jlong peer, jstring target) {
+    desktop::Bytes bytes;
+    return desktop::testPeerRead((intptr_t) peer, name(env, target), bytes) ? array(env, bytes) : nullptr;
+}
+
+NATIVE(jboolean, testPeerWrite)(JNIEnv* env, jclass, jlong peer, jobjectArray formats, jobjectArray data) {
+    return desktop::testPeerWrite((intptr_t) peer, forms(env, formats, data));
+}
+
+NATIVE(void, testPeerHang)(JNIEnv*, jclass, jlong peer, jint ms) {
+    desktop::testPeerHang((intptr_t) peer, ms);
+}
+
+NATIVE(jboolean, testPointer)(JNIEnv*, jclass, jlong window, jint x, jint y, jint button) {
+    return desktop::testPointer((intptr_t) window, x, y, button);
+}
+#endif
+
 NATIVE(jbyteArray, icon)(JNIEnv* env, jclass, jbyteArray path, jboolean real, jint size) {
     std::string utf8(env->GetArrayLength(path), 0);
     if (!utf8.empty()) env->GetByteArrayRegion(path, 0, (jsize) utf8.size(), (jbyte*) &utf8[0]);

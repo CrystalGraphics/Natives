@@ -53,6 +53,22 @@ int testDrop(intptr_t window, const std::vector<Form>& forms, int x, int y, int 
 std::string isolate();
 std::string station();
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+/** Hands queued drags to their targets, on the thread that pumps the window. */
+void pump();
+/** Gives what we hold to the clipboard manager, before the process goes. */
+void persist();
+
+// For tests: a second connection, as another program.
+intptr_t testPeer();
+std::vector<std::string> testPeerTargets(intptr_t peer);
+bool testPeerRead(intptr_t peer, const std::string& target, Bytes& out);
+bool testPeerWrite(intptr_t peer, const std::vector<Form>& forms);
+void testPeerHang(intptr_t peer, int ms);
+/** Moves the pointer to a place in the window, shown first; button 1 presses, 0 releases, -1 neither. */
+bool testPointer(intptr_t window, int x, int y, int button);
+#endif
+
 }
 
 #endif

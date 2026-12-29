@@ -1,475 +1,447 @@
-// The X11 CLIPBOARD selection (ICCCM), with XFixes counting its changes. Xlib is loaded at run time: the build has no
-// X headers. A thread of our own holds a connection and answers other programs for as long as we own the selection.
+// The X11 CLIPBOARD selection, and what each MIME name is called there. The connection is x11.cpp's.
 // Wayland sessions are reached through XWayland.
 #if !defined(_WIN32) && !defined(__APPLE__)
-#include <dlfcn.h>
-#include <poll.h>
 #include <unistd.h>
+#include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
-#include <functional>
-#include <map>
-#include <mutex>
 #include <thread>
-#include "desktop.h"
+#include "x11.h"
 
 namespace desktop {
+
+using x11::Atom;
+using x11::Connection;
+using x11::Owned;
+using x11::Shared;
+
 namespace {
 
-typedef unsigned long Atom;
-typedef unsigned long Window;
-struct Display;
+const char* const TEXT = "text/plain";
+const char* const URIS = "text/uri-list";
+const char* const CUT = "application/x-cg-cut";
+const char* const BITMAP = "image/x-cg-bitmap";
+const char* const GNOME = "x-special/gnome-copied-files";
+const char* const KDE = "application/x-kde-cutselection";
+const char* const BMPS[] = {"image/bmp", "image/x-bmp", "image/x-MS-bmp"};
 
-// Xlib's event layouts on 64-bit
-struct AnyEvent { int type; unsigned long serial; int sent; Display* display; Window window; };
-struct RequestEvent {
-    int type; unsigned long serial; int sent; Display* display;
-    Window owner, requestor; Atom selection, target, property; unsigned long time;
-};
-struct NotifyEvent {
-    int type; unsigned long serial; int sent; Display* display;
-    Window requestor; Atom selection, target, property; unsigned long time;
-};
-struct PropertyEvent {
-    int type; unsigned long serial; int sent; Display* display;
-    Window window; Atom atom; unsigned long time; int state;
-};
-union Event {
-    int type;
-    AnyEvent any;
-    RequestEvent request;
-    NotifyEvent notify;
-    PropertyEvent property;
-    long size[24];
-};
-struct ErrorEvent { int type; Display* display; };
-typedef int (*ErrorHandler)(Display*, ErrorEvent*);
+// ── Pictures: ours are width, height and RGBA rows from the top; theirs are BMP files ────────────
 
-const int PROPERTY_NOTIFY = 28, SELECTION_CLEAR = 29, SELECTION_REQUEST = 30, SELECTION_NOTIFY = 31;
-const int NEW_VALUE = 0, DELETED = 1;
-const long PROPERTY_CHANGE_MASK = 1L << 22;
-const Atom ATOM_TYPE = 4;
-const size_t LARGEST = 256u * 1024 * 1024;
+const uint32_t FILE_HEADER = 14, V4_HEADER = 108;
 
-#define XLIB(X) \
-    X(XOpenDisplay, Display*, const char*) \
-    X(XDefaultRootWindow, Window, Display*) \
-    X(XCreateSimpleWindow, Window, Display*, Window, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long) \
-    X(XInternAtom, Atom, Display*, const char*, int) \
-    X(XGetAtomName, char*, Display*, Atom) \
-    X(XFree, int, void*) \
-    X(XSetSelectionOwner, int, Display*, Atom, Window, unsigned long) \
-    X(XGetSelectionOwner, Window, Display*, Atom) \
-    X(XConvertSelection, int, Display*, Atom, Atom, Atom, Window, unsigned long) \
-    X(XChangeProperty, int, Display*, Window, Atom, Atom, int, int, const unsigned char*, int) \
-    X(XGetWindowProperty, int, Display*, Window, Atom, long, long, int, Atom, Atom*, int*, unsigned long*, unsigned long*, unsigned char**) \
-    X(XDeleteProperty, int, Display*, Window, Atom) \
-    X(XSendEvent, int, Display*, Window, int, long, Event*) \
-    X(XSelectInput, int, Display*, Window, long) \
-    X(XFlush, int, Display*) \
-    X(XPending, int, Display*) \
-    X(XNextEvent, int, Display*, Event*) \
-    X(XConnectionNumber, int, Display*) \
-    X(XMaxRequestSize, long, Display*) \
-    X(XSetErrorHandler, ErrorHandler, ErrorHandler)
-
-struct Xlib {
-#define DECLARE(name, result, ...) result (*name)(__VA_ARGS__);
-    XLIB(DECLARE)
-#undef DECLARE
-    int (*queryFixes)(Display*, int*, int*);
-    void (*selectFixes)(Display*, Window, Atom, unsigned long);
-};
-
-Xlib x;
-Display* ours = nullptr;
-ErrorHandler previous = nullptr;
-
-// A program that asked and closed its window would otherwise end the process. Errors of the host's connections are its own.
-int ignoreOurs(Display* display, ErrorEvent* error) {
-    if (display == ours) return 0;
-    return previous ? previous(display, error) : 0;
+void put16(uint8_t* to, uint32_t value) {
+    to[0] = value & 255;
+    to[1] = (value >> 8) & 255;
 }
 
-struct Outgoing { Atom type; Bytes data; size_t at; };
+void put32(uint8_t* to, uint32_t value) {
+    put16(to, value);
+    put16(to + 2, value >> 16);
+}
 
-/** Everything the thread holds. Never freed: the thread runs until the process ends. */
-struct Board {
-    Window window = 0;
-    Atom selection = 0, targets = 0, incr = 0, utf8 = 0, transfer = 0, gnome = 0, kde = 0;
-    int fixesEvent = -1;
-    size_t chunk = 64 * 1024;
-    long long changes = 0;
-    bool isolated = false;
-    std::string isolatedName;
-    std::map<Atom, Bytes> offered;
-    std::vector<Atom> order;
-    std::map<std::pair<Window, Atom>, Outgoing> sending;
+uint32_t get16(const uint8_t* from) {
+    return from[0] | (from[1] << 8);
+}
 
-    // One call at a time from the outside, run on the thread
-    std::mutex calls, lock;
-    std::condition_variable finished;
-    std::function<void()> job;
-    bool done = false;
-    int wake[2] = {-1, -1};
+uint32_t get32(const uint8_t* from) {
+    return get16(from) | (get16(from + 2) << 16);
+}
 
-    Atom atom(const std::string& name) { return x.XInternAtom(ours, name.c_str(), 0); }
-
-    std::string name(Atom of) {
-        char* chars = x.XGetAtomName(ours, of);
-        if (!chars) return "";
-        std::string out = chars;
-        x.XFree(chars);
-        return out;
-    }
-
-    void offer(const std::string& format, const Bytes& data) {
-        Atom as = atom(format);
-        if (!offered.count(as)) order.push_back(as);
-        offered[as] = data;
-    }
-
-    void answer(const RequestEvent& asked) {
-        Atom property = asked.property ? asked.property : asked.target;
-        bool filled = false;
-        if (asked.selection == selection && asked.target == targets) {
-            std::vector<unsigned long> list(order.begin(), order.end());
-            list.insert(list.begin(), targets);
-            x.XChangeProperty(ours, asked.requestor, property, ATOM_TYPE, 32, 0, (const unsigned char*) list.data(),
-                    (int) list.size());
-            filled = true;
-        } else if (asked.selection == selection && offered.count(asked.target)) {
-            const Bytes& data = offered[asked.target];
-            if (data.size() <= chunk) {
-                x.XChangeProperty(ours, asked.requestor, property, asked.target, 8, 0, data.data(), (int) data.size());
-            } else {
-                if (asked.requestor != window) x.XSelectInput(ours, asked.requestor, PROPERTY_CHANGE_MASK);
-                unsigned long size = data.size();
-                x.XChangeProperty(ours, asked.requestor, property, incr, 32, 0, (const unsigned char*) &size, 1);
-                Outgoing out = {asked.target, data, 0};
-                sending[std::make_pair(asked.requestor, property)] = out;
-            }
-            filled = true;
-        }
-        Event reply;
-        memset(&reply, 0, sizeof reply);
-        reply.notify.type = SELECTION_NOTIFY;
-        reply.notify.requestor = asked.requestor;
-        reply.notify.selection = asked.selection;
-        reply.notify.target = asked.target;
-        reply.notify.property = filled ? property : 0;
-        reply.notify.time = asked.time;
-        x.XSendEvent(ours, asked.requestor, 0, 0, &reply);
-        x.XFlush(ours);
-    }
-
-    void handle(const Event& event) {
-        if (event.type == SELECTION_REQUEST) answer(event.request);
-        else if (event.type == SELECTION_CLEAR) {
-            offered.clear();
-            order.clear();
-        } else if (event.type == PROPERTY_NOTIFY && event.property.state == DELETED) {
-            auto found = sending.find(std::make_pair(event.property.window, event.property.atom));
-            if (found == sending.end()) return;
-            Outgoing& out = found->second;
-            size_t size = out.data.size() - out.at < chunk ? out.data.size() - out.at : chunk;
-            // An empty piece ends it
-            x.XChangeProperty(ours, found->first.first, found->first.second, out.type, 8, 0, out.data.data() + out.at,
-                    (int) size);
-            out.at += size;
-            if (!size) sending.erase(found);
-            x.XFlush(ours);
-        } else if (fixesEvent >= 0 && event.type == fixesEvent) changes++;
-    }
-
-    /** Handles events until one is wanted, or a second passes with none. */
-    bool await(const std::function<bool(const Event&)>& wanted, Event& event) {
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-        x.XFlush(ours);
-        for (;;) {
-            while (x.XPending(ours)) {
-                x.XNextEvent(ours, &event);
-                if (wanted(event)) return true;
-                handle(event);
-            }
-            if (std::chrono::steady_clock::now() > until) return false;
-            pollfd fd = {x.XConnectionNumber(ours), POLLIN, 0};
-            poll(&fd, 1, 50);
+/** A 32-bit BMP with its alpha, under a V4 header so that readers keep it. */
+Bytes toBmp(const Bytes& picture) {
+    if (picture.size() < 8) return Bytes();
+    uint32_t width = get32(&picture[0]), height = get32(&picture[4]);
+    uint64_t pixels = (uint64_t) width * height * 4;
+    if (!width || !height || pixels > x11::LARGEST || picture.size() < 8 + pixels) return Bytes();
+    Bytes out(FILE_HEADER + V4_HEADER + (size_t) pixels);
+    out[0] = 'B';
+    out[1] = 'M';
+    put32(&out[2], (uint32_t) out.size());
+    put32(&out[10], FILE_HEADER + V4_HEADER);
+    uint8_t* header = &out[FILE_HEADER];
+    put32(header, V4_HEADER);
+    put32(header + 4, width);
+    put32(header + 8, height);
+    put16(header + 12, 1);
+    put16(header + 14, 32);
+    put32(header + 16, 3);  // BI_BITFIELDS
+    put32(header + 20, (uint32_t) pixels);
+    put32(header + 40, 0x00ff0000);
+    put32(header + 44, 0x0000ff00);
+    put32(header + 48, 0x000000ff);
+    put32(header + 52, 0xff000000);
+    put32(header + 56, 0x73524742);  // sRGB
+    for (uint32_t row = 0; row < height; row++) {
+        const uint8_t* from = &picture[8 + (size_t) row * width * 4];
+        uint8_t* to = &out[FILE_HEADER + V4_HEADER + (size_t) (height - 1 - row) * width * 4];
+        for (uint32_t i = 0; i < width; i++, from += 4, to += 4) {
+            to[0] = from[2];
+            to[1] = from[1];
+            to[2] = from[0];
+            to[3] = from[3];
         }
     }
+    return out;
+}
 
-    /** The property's whole value, which is deleted, telling a sender in pieces to go on. */
-    bool take(Atom& type, Bytes& out) {
-        int format = 0;
-        unsigned long count = 0, left = 0;
-        unsigned char* data = nullptr;
-        if (x.XGetWindowProperty(ours, window, transfer, 0, (long) (LARGEST / 4), 1, 0, &type, &format, &count, &left,
-                &data) != 0) return false;
-        // 32-bit items arrive as longs
-        size_t size = count * (format == 32 ? sizeof(long) : format / 8);
-        if (data) out.insert(out.end(), data, data + size);
-        if (data) x.XFree(data);
-        return type != 0 && !left;
+/** One channel of a pixel, by its mask. */
+struct Channel {
+    uint32_t mask, shift, most;
+
+    explicit Channel(uint32_t m) : mask(m), shift(0), most(0) {
+        if (!m) return;
+        while (!(m & 1)) {
+            m >>= 1;
+            shift++;
+        }
+        most = m;
     }
 
-    bool convert(Atom target, Bytes& out) {
-        if (!x.XGetSelectionOwner(ours, selection)) return false;
-        x.XDeleteProperty(ours, window, transfer);
-        x.XConvertSelection(ours, selection, target, transfer, window, 0);
-        Event event;
-        Atom wantedProperty = transfer;
-        Window self = window;
-        if (!await([&](const Event& e) { return e.type == SELECTION_NOTIFY && e.notify.target == target; }, event)) return false;
-        if (!event.notify.property) return false;
-        Atom type = 0;
-        Bytes value;
-        if (!take(type, value)) return false;
-        if (type != incr) {
-            out.swap(value);
+    uint8_t of(uint32_t pixel, uint8_t absent) const {
+        return most ? (uint8_t) (((uint64_t) ((pixel & mask) >> shift) * 255 + most / 2) / most) : absent;
+    }
+};
+
+/** A 24 or 32-bit BMP, which is what programs put on a clipboard; anything else is refused. */
+bool fromBmp(const Bytes& file, Bytes& out) {
+    if (file.size() < FILE_HEADER + 40 || file[0] != 'B' || file[1] != 'M') return false;
+    const uint8_t* header = &file[FILE_HEADER];
+    uint32_t headerSize = get32(header), offset = get32(&file[10]);
+    int32_t width = (int32_t) get32(header + 4), height = (int32_t) get32(header + 8);
+    uint32_t bits = get16(header + 14), compression = get32(header + 16);
+    bool top = height < 0;
+    if (top) height = -height;
+    if (headerSize < 40 || width <= 0 || height <= 0 || (bits != 24 && bits != 32)) return false;
+    if (compression != 0 && !(compression == 3 && bits == 32)) return false;
+    uint64_t stride = (((uint64_t) width * bits + 31) / 32) * 4;
+    uint64_t pixels = (uint64_t) width * height * 4;
+    if (pixels > x11::LARGEST || offset > file.size() || stride * height > file.size() - offset) return false;
+
+    uint32_t red = 0x00ff0000, green = 0x0000ff00, blue = 0x000000ff, alpha = 0;
+    if (compression == 3) {
+        // After a 40-byte header, or inside a longer one: the same place
+        if (file.size() < FILE_HEADER + 52) return false;
+        red = get32(header + 40);
+        green = get32(header + 44);
+        blue = get32(header + 48);
+        if (headerSize >= 56 && file.size() >= FILE_HEADER + 56) alpha = get32(header + 52);
+    }
+    Channel r(red), g(green), b(blue), a(alpha);
+    out.resize(8 + (size_t) pixels);
+    put32(&out[0], (uint32_t) width);
+    put32(&out[4], (uint32_t) height);
+    for (int32_t row = 0; row < height; row++) {
+        const uint8_t* from = &file[offset + (size_t) (top ? row : height - 1 - row) * (size_t) stride];
+        uint8_t* to = &out[8 + (size_t) row * width * 4];
+        for (int32_t i = 0; i < width; i++, to += 4) {
+            uint32_t pixel = bits == 32 ? get32(from + (size_t) i * 4)
+                    : from[i * 3] | (from[i * 3 + 1] << 8) | (from[i * 3 + 2] << 16);
+            to[0] = r.of(pixel, 0);
+            to[1] = g.of(pixel, 0);
+            to[2] = b.of(pixel, 0);
+            to[3] = a.of(pixel, 255);
+        }
+    }
+    return true;
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────────────────────────
+
+/** A file manager's list: what to do on its first line, then a URI a line. */
+Bytes gnomeList(const Bytes& uris, bool cut) {
+    std::string list = cut ? "cut" : "copy", all(uris.begin(), uris.end());
+    for (size_t at = 0; at < all.size();) {
+        size_t end = all.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = all.size();
+        if (end > at) list += "\n" + all.substr(at, end - at);
+        at = end + 1;
+    }
+    return Bytes(list.begin(), list.end());
+}
+
+Bytes urisOf(const Bytes& gnome) {
+    std::string all(gnome.begin(), gnome.end()), out;
+    for (size_t at = all.find('\n'); at != std::string::npos;) {
+        size_t end = all.find('\n', at + 1);
+        std::string line = all.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\0')) line.pop_back();
+        if (!line.empty()) out += line + "\r\n";
+        at = end;
+    }
+    return Bytes(out.begin(), out.end());
+}
+
+bool among(Connection& on, const std::vector<Atom>& targets, const std::string& name) {
+    return std::find(targets.begin(), targets.end(), on.atom(name)) != targets.end();
+}
+
+/** Whether the files offered were cut, as GNOME and KDE mark them. */
+bool cut(Connection& on, Atom selection, const std::vector<Atom>& targets) {
+    Bytes data;
+    if (among(on, targets, CUT)) return true;
+    if (among(on, targets, GNOME) && on.convert(selection, on.atom(GNOME), data) && data.size() >= 3
+            && memcmp(data.data(), "cut", 3) == 0) return true;
+    return among(on, targets, KDE) && on.convert(selection, on.atom(KDE), data) && !data.empty() && data[0] == '1';
+}
+
+std::mutex isolation;
+std::string isolatedName;
+
+// The formats of one clipboard content; the connection thread's
+long long listedAt = -1;
+std::vector<std::string> listed;
+
+}
+
+namespace x11 {
+
+std::string latinToUtf8(const Bytes& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (uint8_t c : in) {
+        if (c < 0x80) out += (char) c;
+        else {
+            out += (char) (0xc0 | (c >> 6));
+            out += (char) (0x80 | (c & 0x3f));
+        }
+    }
+    return out;
+}
+
+Bytes utf8ToLatin(const Bytes& in) {
+    Bytes out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        uint8_t c = in[i];
+        size_t length = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+        uint32_t point = length == 1 ? c : c & (0x7f >> length);
+        for (size_t j = 1; j < length && i + j < in.size(); j++) point = (point << 6) | (in[i + j] & 0x3f);
+        out.push_back(point < 256 ? (uint8_t) point : '?');
+        i += length;
+    }
+    return out;
+}
+
+Owned offer(Connection& on, const std::vector<Form>& forms) {
+    Owned out;
+    bool cutting = false, bmp = false;
+    for (const Form& form : forms) {
+        cutting |= form.format == CUT;
+        bmp |= form.format == BMPS[0];
+    }
+    for (const Form& form : forms) {
+        // One copy, shared by every name it goes under and every transfer of it
+        Shared data = std::make_shared<const Bytes>(form.data);
+        out.add(on.atom(form.format), data);
+        if (form.format == TEXT) {
+            out.add(on.utf8, data);
+            out.add(on.atom("text/plain;charset=utf-8"), data);
+            out.add(on.atom("TEXT"), on.utf8, [data] { return data; });
+            out.add(on.latin, on.latin, [data] { return std::make_shared<const Bytes>(utf8ToLatin(*data)); });
+        } else if (form.format == URIS) {
+            out.add(on.atom(GNOME), on.atom(GNOME), [data, cutting] {
+                return std::make_shared<const Bytes>(gnomeList(*data, cutting));
+            });
+            if (cutting) out.add(on.atom(KDE), std::make_shared<const Bytes>(1, '1'));
+        } else if (form.format == BITMAP && !bmp) {
+            out.add(on.atom(BMPS[0]), on.atom(BMPS[0]), [data] { return std::make_shared<const Bytes>(toBmp(*data)); });
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> mimeNames(const std::vector<std::string>& targets) {
+    std::vector<std::string> out;
+    auto add = [&out](const std::string& name) {
+        if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    };
+    bool gnome = false, bmp = false;
+    for (const std::string& name : targets) {
+        if (name == GNOME) gnome = true;
+        else if (name == "UTF8_STRING" || name == "STRING" || name == "TEXT" || name.compare(0, 10, TEXT) == 0) add(TEXT);
+        // Protocol targets have no slash
+        else if (name != KDE && name.find('/') != std::string::npos) add(name);
+        for (const char* each : BMPS) bmp |= name == each;
+    }
+    if (gnome) add(URIS);
+    if (bmp) add(BITMAP);
+    return out;
+}
+
+bool readForm(Connection& on, Atom selection, const std::vector<Atom>& targets, const std::string& format, Bytes& out) {
+    if (format == CUT) {
+        out.clear();
+        return cut(on, selection, targets);
+    }
+    if (format == TEXT) {
+        const Atom names[] = {on.utf8, on.atom("text/plain;charset=utf-8"), on.atom(TEXT), on.atom("TEXT"), on.latin};
+        for (Atom name : names) {
+            Atom type = 0;
+            if (std::find(targets.begin(), targets.end(), name) == targets.end()
+                    || !on.convert(selection, name, out, &type)) continue;
+            if (type == on.latin) {
+                std::string utf8 = latinToUtf8(out);
+                out.assign(utf8.begin(), utf8.end());
+            }
             return true;
         }
-        out.clear();
-        for (;;) {
-            x.XFlush(ours);
-            if (!await([&](const Event& e) {
-                return e.type == PROPERTY_NOTIFY && e.property.window == self && e.property.atom == wantedProperty
-                        && e.property.state == NEW_VALUE;
-            }, event)) return false;
-            size_t before = out.size();
-            if (!take(type, out) || out.size() > LARGEST) return false;
-            if (out.size() == before) return true;
-        }
+        return false;
     }
-
-    std::vector<std::string> targetNames() {
-        std::vector<std::string> out;
+    if (among(on, targets, format)) return on.convert(selection, on.atom(format), out);
+    if (format == URIS && among(on, targets, GNOME)) {
         Bytes list;
-        if (!convert(targets, list)) return out;
-        for (size_t at = 0; at + sizeof(long) <= list.size(); at += sizeof(long)) {
-            unsigned long each = 0;
-            memcpy(&each, list.data() + at, sizeof each);
-            out.push_back(name((Atom) each));
-        }
-        return out;
+        if (!on.convert(selection, on.atom(GNOME), list)) return false;
+        out = urisOf(list);
+        return !out.empty();
     }
-
-    /** Files copied to be moved, as GNOME and KDE mark them. */
-    bool cut() {
-        Bytes data;
-        if (convert(gnome, data) && data.size() >= 3 && memcmp(data.data(), "cut", 3) == 0) return true;
-        data.clear();
-        return convert(kde, data) && !data.empty() && data[0] == '1';
-    }
-
-    void run() {
-        for (;;) {
-            Event event;
-            while (x.XPending(ours)) {
-                x.XNextEvent(ours, &event);
-                handle(event);
-            }
-            pollfd fds[2] = {{x.XConnectionNumber(ours), POLLIN, 0}, {wake[0], POLLIN, 0}};
-            poll(fds, 2, -1);
-            if (!(fds[1].revents & POLLIN)) continue;
-            char byte;
-            if (::read(wake[0], &byte, 1) != 1) continue;
-            std::lock_guard<std::mutex> held(lock);
-            job();
-            done = true;
-            finished.notify_all();
+    if (format == BITMAP) {
+        for (const char* name : BMPS) {
+            Bytes file;
+            if (among(on, targets, name) && on.convert(selection, on.atom(name), file)) return fromBmp(file, out);
         }
     }
-};
-
-Board* open() {
-    void* library = dlopen("libX11.so.6", RTLD_LAZY | RTLD_GLOBAL);
-    if (!library) return nullptr;
-#define LOAD(function, result, ...) \
-    x.function = (result (*)(__VA_ARGS__)) dlsym(library, #function); \
-    if (!x.function) return nullptr;
-    XLIB(LOAD)
-#undef LOAD
-    ours = x.XOpenDisplay(nullptr);
-    if (!ours) return nullptr;
-    previous = x.XSetErrorHandler(ignoreOurs);
-    Board* board = new Board();
-    board->window = x.XCreateSimpleWindow(ours, x.XDefaultRootWindow(ours), 0, 0, 1, 1, 0, 0, 0);
-    x.XSelectInput(ours, board->window, PROPERTY_CHANGE_MASK);
-    board->selection = board->atom("CLIPBOARD");
-    board->targets = board->atom("TARGETS");
-    board->incr = board->atom("INCR");
-    board->utf8 = board->atom("UTF8_STRING");
-    board->transfer = board->atom("CRYSTAL_DESKTOP");
-    board->gnome = board->atom("x-special/gnome-copied-files");
-    board->kde = board->atom("application/x-kde-cutselection");
-    long most = x.XMaxRequestSize(ours) * 4 - 1024;
-    if (most > 0 && (size_t) most < board->chunk) board->chunk = (size_t) most;
-    void* fixes = dlopen("libXfixes.so.3", RTLD_LAZY);
-    if (fixes) {
-        x.queryFixes = (int (*)(Display*, int*, int*)) dlsym(fixes, "XFixesQueryExtension");
-        x.selectFixes = (void (*)(Display*, Window, Atom, unsigned long)) dlsym(fixes, "XFixesSelectSelectionInput");
-        int event = 0, error = 0;
-        if (x.queryFixes && x.selectFixes && x.queryFixes(ours, &event, &error)) {
-            board->fixesEvent = event;
-            x.selectFixes(ours, board->window, board->selection, 1);
-        }
-    }
-    x.XFlush(ours);
-    if (pipe(board->wake) != 0) return nullptr;
-    std::thread(&Board::run, board).detach();
-    return board;
-}
-
-Board* board() {
-    static Board* opened = open();
-    return opened;
-}
-
-/** Runs on the thread that owns the connection, and waits for it. */
-void on(Board* to, const std::function<void()>& job) {
-    std::lock_guard<std::mutex> one(to->calls);
-    std::unique_lock<std::mutex> held(to->lock);
-    to->job = job;
-    to->done = false;
-    char byte = 0;
-    if (::write(to->wake[1], &byte, 1) != 1) return;
-    to->finished.wait(held, [to] { return to->done; });
+    return false;
 }
 
 }
 
 bool supported() {
-    return board() != nullptr;
+    return x11::shared() != nullptr;
 }
 
 long long sequence() {
-    Board* b = board();
-    if (!b) return 0;
-    long long out = 0;
+    Connection* on = x11::shared();
+    if (!on) return 0;
     // Without XFixes nothing says when it changed, so it always may have
-    on(b, [&] { out = b->fixesEvent >= 0 ? b->changes : ++b->changes; });
-    return out;
+    return on->watchesChanges ? on->changes.load() : ++on->changes;
 }
 
 std::vector<std::string> formats() {
+    Connection* on = x11::shared();
     std::vector<std::string> out;
-    Board* b = board();
-    if (!b) return out;
-    on(b, [&] {
-        std::vector<std::string> names = b->targetNames();
-        bool marked = false;
-        for (size_t i = 0; i < names.size(); i++) {
-            std::string name = names[i];
-            if (name == "x-special/gnome-copied-files" || name == "application/x-kde-cutselection") {
-                marked = true;
-                continue;
-            }
-            if (name == "UTF8_STRING" || name.compare(0, 10, "text/plain") == 0) name = "text/plain";
-            if (name.find('/') == std::string::npos) continue;
-            bool listed = false;
-            for (size_t j = 0; j < out.size(); j++) listed |= out[j] == name;
-            if (!listed) out.push_back(name);
+    if (!on) return out;
+    on->run([&] {
+        long long at = on->changes.load();
+        if (on->watchesChanges && listedAt == at) {
+            out = listed;
+            return;
         }
-        bool listed = false;
-        for (size_t j = 0; j < out.size(); j++) listed |= out[j] == "application/x-cg-cut";
-        if (marked && !listed && b->cut()) out.push_back("application/x-cg-cut");
+        std::vector<Atom> targets;
+        if (!on->clipboardTargets(targets)) return;
+        out = x11::mimeNames(on->names(targets));
+        if (std::find(out.begin(), out.end(), CUT) == out.end() && cut(*on, on->clipboard, targets)) out.push_back(CUT);
+        listedAt = at;
+        listed = out;
     });
     return out;
 }
 
 bool read(const std::string& format, Bytes& out) {
-    Board* b = board();
-    if (!b) return false;
+    Connection* on = x11::shared();
+    if (!on) return false;
     bool found = false;
-    on(b, [&] {
-        if (format == "text/plain") {
-            found = b->convert(b->utf8, out) || b->convert(b->atom("text/plain;charset=utf-8"), out)
-                    || b->convert(b->atom("text/plain"), out);
-        } else if (format == "application/x-cg-cut") {
-            out.clear();
-            found = b->cut();
-        } else found = b->convert(b->atom(format), out);
+    on->run([&] {
+        std::vector<Atom> targets;
+        found = on->clipboardTargets(targets) && x11::readForm(*on, on->clipboard, targets, format, out);
     });
     return found;
 }
 
 bool write(const std::vector<Form>& forms) {
-    Board* b = board();
-    if (!b) return false;
+    Connection* on = x11::shared();
+    if (!on) return false;
     bool held = false;
-    on(b, [&] {
-        b->offered.clear();
-        b->order.clear();
-        bool cut = false;
-        for (size_t i = 0; i < forms.size(); i++) cut |= forms[i].format == "application/x-cg-cut";
-        for (size_t i = 0; i < forms.size(); i++) {
-            const Form& form = forms[i];
-            b->offer(form.format, form.data);
-            if (form.format == "text/plain") {
-                b->offer("UTF8_STRING", form.data);
-                b->offer("text/plain;charset=utf-8", form.data);
-            }
-            if (form.format == "text/uri-list") {
-                // File managers ask for this, with what to do on its first line
-                std::string list = cut ? "cut" : "copy", uris(form.data.begin(), form.data.end());
-                for (size_t at = 0; at < uris.size();) {
-                    size_t end = uris.find_first_of("\r\n", at);
-                    if (end == std::string::npos) end = uris.size();
-                    if (end > at) list += "\n" + uris.substr(at, end - at);
-                    at = end + 1;
-                }
-                b->offer("x-special/gnome-copied-files", Bytes(list.begin(), list.end()));
-                if (cut) b->offer("application/x-kde-cutselection", Bytes(1, '1'));
-            }
-        }
-        x.XSetSelectionOwner(ours, b->selection, forms.empty() ? 0 : b->window, 0);
-        held = forms.empty() || x.XGetSelectionOwner(ours, b->selection) == b->window;
-        b->changes++;
-        x.XFlush(ours);
+    on->run([&] {
+        held = on->own(on->clipboard, x11::offer(*on, forms));
+        on->changes++;
     });
     return held;
 }
 
+void persist() {
+    Connection* on = x11::shared();
+    if (!on) return;
+    on->run([&] {
+        auto mine = on->owned.find(on->clipboard);
+        if (mine == on->owned.end() || on->clipboard != on->atom("CLIPBOARD")
+                || !x11::x.XGetSelectionOwner(on->display, on->clipboardManager)) return;
+        Atom list = on->atom("CRYSTAL_SAVE");
+        const std::vector<Atom>& order = mine->second.order;
+        x11::x.XChangeProperty(on->display, on->window, list, x11::ATOM_TYPE, 32, x11::REPLACE,
+                (const unsigned char*) order.data(), (int) order.size());
+        x11::x.XConvertSelection(on->display, on->clipboardManager, on->saveTargets, list, on->window, on->now());
+        // It asks us for each form before it answers
+        on->await(2000, [&](const x11::Event& e) {
+            return e.type == x11::SELECTION_NOTIFY && e.notify.selection == on->clipboardManager;
+        });
+    });
+}
+
 std::string station() {
-    Board* b = board();
-    return b && b->isolated ? b->isolatedName : "";
+    std::lock_guard<std::mutex> held(isolation);
+    return isolatedName;
 }
 
 /** A selection of the test's own in place of CLIPBOARD. */
 std::string isolate() {
-    Board* b = board();
-    if (!b) return "";
-    on(b, [&] {
-        b->isolatedName = "CRYSTAL_TEST_" + std::to_string(getpid());
-        b->selection = b->atom(b->isolatedName);
-        b->isolated = true;
-        if (b->fixesEvent >= 0) x.selectFixes(ours, b->window, b->selection, 1);
-        x.XFlush(ours);
+    Connection* on = x11::shared();
+    if (!on) return "";
+    std::lock_guard<std::mutex> held(isolation);
+    isolatedName = "CRYSTAL_TEST_" + std::to_string(getpid());
+    on->run([&] { on->watchClipboard(on->atom(isolatedName)); });
+    return isolatedName;
+}
+
+// ── A second connection, which tests use as the other program ────────────────────────────────────
+
+intptr_t testPeer() {
+    std::string name = station();
+    if (name.empty()) return 0;
+    Connection* peer = Connection::open();
+    if (!peer) return 0;
+    peer->run([&] { peer->watchClipboard(peer->atom(name)); });
+    return (intptr_t) peer;
+}
+
+std::vector<std::string> testPeerTargets(intptr_t handle) {
+    Connection* peer = (Connection*) handle;
+    std::vector<std::string> out;
+    peer->run([&] {
+        Bytes list;
+        if (!peer->convert(peer->clipboard, peer->targets, list)) return;
+        std::vector<Atom> atoms(list.size() / sizeof(Atom));
+        if (!atoms.empty()) memcpy(atoms.data(), list.data(), atoms.size() * sizeof(Atom));
+        out = peer->names(atoms);
     });
-    return b->isolatedName;
+    return out;
 }
 
-// Drags aren't written for X11: they are XDND messages to the window, whose events the toolkit reads.
-
-bool watch(intptr_t, Target* target) {
-    delete target;
-    return false;
+bool testPeerRead(intptr_t handle, const std::string& target, Bytes& out) {
+    Connection* peer = (Connection*) handle;
+    bool found = false;
+    peer->run([&] { found = peer->convert(peer->clipboard, peer->atom(target), out); });
+    return found;
 }
 
-void unwatch(intptr_t) {
+/** Each form's name is offered as it is, with none of the others a real write adds. */
+bool testPeerWrite(intptr_t handle, const std::vector<Form>& forms) {
+    Connection* peer = (Connection*) handle;
+    bool held = false;
+    peer->run([&] {
+        Owned content;
+        for (const Form& form : forms) content.add(peer->atom(form.format), std::make_shared<const Bytes>(form.data));
+        held = peer->own(peer->clipboard, std::move(content));
+    });
+    return held;
 }
 
-int drag(const std::vector<Form>&, int, void (*)(void*), void*) {
-    return 0;
-}
-
-intptr_t testWindow() {
-    return 0;
-}
-
-int testDrop(intptr_t, const std::vector<Form>&, int, int, int) {
-    return 0;
+/** Stops the peer answering for {@code ms}, as a hung program does. */
+void testPeerHang(intptr_t handle, int ms) {
+    Connection* peer = (Connection*) handle;
+    std::thread([peer, ms] {
+        peer->run([ms] { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); });
+    }).detach();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
 }
