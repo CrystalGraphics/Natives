@@ -1,0 +1,5 @@
+#pragma once
+#define JXL_CMS_EXPORT
+#define JXL_CMS_NO_EXPORT
+#define JXL_CMS_DEPRECATED
+#define JXL_CMS_DEPRECATED_EXPORT
