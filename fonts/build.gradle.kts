@@ -95,7 +95,7 @@ if (isStandalone) {
                 pom {
                     name.set("FreeType-MSDFgen-HarfBuzz Java Bindings")
                     description.set("JNI bindings for FreeType, MSDFgen, and HarfBuzz, compatible with LWJGL 2.9.3 and Java 8")
-                    url.set("https://github.com/somehussar/freetype-msdfgen-harfbuzz-bindings")
+                    url.set("https://github.com/CrystalGraphics/Natives")
                     licenses {
                         license {
                             name.set("MIT License")
