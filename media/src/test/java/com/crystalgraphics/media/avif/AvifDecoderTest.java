@@ -52,6 +52,27 @@ public class AvifDecoderTest {
         }
     }
 
+    /** Scaling works on a view: the decoder's planes stay good for the frames after. */
+    @Test
+    public void aSmallerDecodeLeavesTheNextFramesRight() throws IOException {
+        for (String name : new String[]{"colors-animated-8bpc.avif", "colors-animated-12bpc-keyframes-0-2-3.avif"}) {
+            try (AvifDecoder plain = open(name); AvifDecoder scaling = open(name)) {
+                int width = scaling.width() / 2, height = scaling.height() / 2;
+                ByteBuffer small = ByteBuffer.allocateDirect(width * height * 4);
+                for (int frame = 0; frame < scaling.frames(); frame++) {
+                    scaling.decode(frame, small, width, height);
+                    byte[] whole = decode(plain, frame);
+                    int centre = (scaling.height() / 2 * scaling.width() + scaling.width() / 2) * 4;
+                    for (int c = 0; c < 4; c++) {
+                        assertEquals(name + " frame " + frame, whole[centre + c] & 0xFF,
+                                small.get((height / 2 * width + width / 2) * 4 + c) & 0xFF, 12);
+                    }
+                }
+                assertArrayEquals(name, decode(plain, 0), decode(scaling, 0));
+            }
+        }
+    }
+
     @Test
     public void aBrokenFileFailsByName() throws IOException {
         byte[] file = file("white_1x1.avif");

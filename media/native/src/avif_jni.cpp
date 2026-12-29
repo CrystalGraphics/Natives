@@ -89,7 +89,8 @@ AVIF_JNI(jint, nKeyframe)(JNIEnv *, jclass, jlong handle, jint frame) {
     return static_cast<jint>(avifDecoderNearestKeyframe(handleOf(handle)->decoder, frame));
 }
 
-AVIF_JNI(void, nDecode)(JNIEnv *env, jclass, jlong handle, jint frame, jobject rgba, jint threads) {
+AVIF_JNI(void, nDecode)(JNIEnv *env, jclass, jlong handle, jint frame, jobject rgba, jint width, jint height,
+                        jint threads) {
     avifDecoder *decoder = handleOf(handle)->decoder;
     // Takes the next frame in order, or goes back to the keyframe before
     avifResult result = avifDecoderNthImage(decoder, frame);
@@ -97,8 +98,23 @@ AVIF_JNI(void, nDecode)(JNIEnv *env, jclass, jlong handle, jint frame, jobject r
         fail(env, decoder, result);
         return;
     }
+    // Scaled while still YUV, a third of the samples. On a view: the decoder's own planes are the next frame's reference
+    avifImage *image = decoder->image;
+    avifImage *scaled = nullptr;
+    if (static_cast<uint32_t>(width) != image->width || static_cast<uint32_t>(height) != image->height) {
+        scaled = avifImageCreateEmpty();
+        const avifCropRect whole = {0, 0, image->width, image->height};
+        result = scaled ? avifImageSetViewRect(scaled, image, &whole) : AVIF_RESULT_OUT_OF_MEMORY;
+        if (result == AVIF_RESULT_OK) result = avifImageScale(scaled, width, height, &decoder->diag);
+        if (result != AVIF_RESULT_OK) {
+            fail(env, decoder, result);
+            if (scaled) avifImageDestroy(scaled);
+            return;
+        }
+        image = scaled;
+    }
     avifRGBImage out;
-    avifRGBImageSetDefaults(&out, decoder->image);
+    avifRGBImageSetDefaults(&out, image);
     out.depth = 8;
     out.maxThreads = threads;
     out.rowBytes = out.width * 4;
@@ -107,10 +123,11 @@ AVIF_JNI(void, nDecode)(JNIEnv *env, jclass, jlong handle, jint frame, jobject r
     const jlong capacity = env->GetDirectBufferCapacity(rgba);
     if (!out.pixels || capacity < static_cast<jlong>(out.rowBytes) * out.height) {
         fail(env, nullptr, AVIF_RESULT_INVALID_ARGUMENT);
-        return;
+    } else {
+        result = avifImageYUVToRGB(image, &out);
+        if (result != AVIF_RESULT_OK) fail(env, decoder, result);
     }
-    result = avifImageYUVToRGB(decoder->image, &out);
-    if (result != AVIF_RESULT_OK) fail(env, decoder, result);
+    if (scaled) avifImageDestroy(scaled);
 }
 
 AVIF_JNI(void, nClose)(JNIEnv *, jclass, jlong handle) { destroy(handleOf(handle)); }

@@ -122,13 +122,32 @@ public final class AvifDecoder implements AutoCloseable {
      * @param rgba a direct buffer of at least {@code width() * height() * 4} bytes
      */
     public void decode(int frame, ByteBuffer rgba) throws IOException {
+        decode(frame, rgba, width, height);
+    }
+
+    /**
+     * Decodes {@code frame} at {@code width} x {@code height}, scaled before the colour is converted: much cheaper than
+     * scaling what {@link #decode(int, ByteBuffer)} gives.
+     *
+     * <pre>{@code
+     * ByteBuffer thumb = ByteBuffer.allocateDirect(320 * 200 * 4);
+     * avif.decode(0, thumb, 320, 200);
+     * }</pre>
+     *
+     * @param width  from 1 to the file's {@link #width()}
+     * @param height from 1 to the file's {@link #height()}
+     */
+    public void decode(int frame, ByteBuffer rgba, int width, int height) throws IOException {
         check(frame);
+        if (width < 1 || width > this.width || height < 1 || height > this.height) {
+            throw new IllegalArgumentException(width + "x" + height + " of a " + this.width + "x" + this.height + " picture");
+        }
         if (!rgba.isDirect()) throw new IllegalArgumentException("The buffer must be direct");
         if (rgba.isReadOnly()) throw new IllegalArgumentException("The buffer is read-only");
         if (rgba.capacity() < (long) width * height * 4) {
             throw new IllegalArgumentException("The buffer holds " + rgba.capacity() + " bytes of " + (long) width * height * 4);
         }
-        nDecode(handle, frame, rgba, threads);
+        nDecode(handle, frame, rgba, width, height, threads);
     }
 
     @Override
@@ -151,7 +170,8 @@ public final class AvifDecoder implements AutoCloseable {
 
     private static native int nKeyframe(long handle, int frame);
 
-    private static native void nDecode(long handle, int frame, ByteBuffer rgba, int threads) throws IOException;
+    private static native void nDecode(long handle, int frame, ByteBuffer rgba, int width, int height, int threads)
+            throws IOException;
 
     private static native void nClose(long handle);
 }
