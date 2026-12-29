@@ -122,28 +122,49 @@ void Connection::run(const std::function<void()>& next) {
     std::unique_lock<std::mutex> held(lock);
     job = &next;
     done = false;
+    // 0 asks for the job; 1 says events were posted
     char byte = 0;
     if (::write(wake[1], &byte, 1) != 1) return;
     finished.wait(held, [this] { return done; });
 }
 
+void Connection::post(const Event& event) {
+    {
+        std::lock_guard<std::mutex> held(posting);
+        posted.push_back(event);
+    }
+    char byte = 1;
+    if (::write(wake[1], &byte, 1) != 1) return;
+}
+
+void Connection::drain() {
+    Event event;
+    while (x.XPending(display)) {
+        x.XNextEvent(display, &event);
+        handle(event);
+    }
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> held(posting);
+            if (posted.empty()) return;
+            event = posted.front();
+            posted.pop_front();
+        }
+        handle(event);
+    }
+}
+
 void Connection::loop() {
     for (;;) {
-        Event event;
-        while (x.XPending(display)) {
-            x.XNextEvent(display, &event);
-            handle(event);
-        }
+        drain();
         pollfd fds[2] = {{x.XConnectionNumber(display), POLLIN, 0}, {wake[0], POLLIN, 0}};
         poll(fds, 2, -1);
         if (!(fds[1].revents & POLLIN)) continue;
         char byte;
         if (::read(wake[0], &byte, 1) != 1) continue;
         // What arrived before the call is seen by it
-        while (x.XPending(display)) {
-            x.XNextEvent(display, &event);
-            handle(event);
-        }
+        drain();
+        if (byte) continue;
         std::lock_guard<std::mutex> held(lock);
         (*job)();
         x.XFlush(display);

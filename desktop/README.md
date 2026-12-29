@@ -54,7 +54,7 @@ DesktopClipboard.write(forms);
 Drops and drags are `DesktopDrag`, with the window's native handle (`HWND` on Windows, the X11 `Window` on Linux):
 
 ```java
-DesktopDrag.watch(window, target);                 // target.over, target.drop, target.leave
+DesktopDrag.watch(window, display, target);        // display: the toolkit's Display* on X11, else 0
 
 glfwPollEvents();
 DesktopDrag.pump();                                // once a frame: X11 delivers drags here

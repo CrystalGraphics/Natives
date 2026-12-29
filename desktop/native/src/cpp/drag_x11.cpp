@@ -1,8 +1,9 @@
 // XDND, version 5, both ends (freedesktop.org/wiki/Specifications/XDND). The source follows Chromium's
 // ui/base/x/x11_drag_drop_client.cc (BSD-3).
 //
-// A watched window gets XdndProxy pointing at ours, so its drags arrive on our connection and the toolkit's event queue
-// is left alone. They are queued there and handed to the target by pump(), on the window's own thread.
+// The messages for a watched window reach only the toolkit's connection, so they are taken out where that connection
+// decodes them, before the toolkit sees them. They are queued and handed to the target by pump(), on the window's own
+// thread. XdndProxy can't do this: GTK 4 honours it for the first position only (gdk_x11_drag_find_surface, 4.14).
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <dlfcn.h>
 #include <algorithm>
@@ -95,8 +96,7 @@ Window proxyOf(Connection& on, Window window) {
 struct Watched {
     // Shared with a call in progress, which may unwatch from inside itself
     std::shared_ptr<Target> target;
-    unsigned long proxyBefore, awareBefore;
-    bool hadProxy, hadAware;
+    bool hadAware;
 };
 
 struct Arrival {
@@ -203,9 +203,51 @@ struct Dragged : Incoming {
 std::map<Window, Arrival> last;
 std::map<Window, int> answered;
 
+std::mutex hooking;
+std::map<x11::Display*, x11::WireToEvent> decoders;
+
+/** In the toolkit's Xlib, under its lock: no calls to X from here. */
+int intercept(x11::Display* display, Event* event, void* wire) {
+    x11::WireToEvent decode;
+    {
+        std::lock_guard<std::mutex> held(hooking);
+        decode = decoders[display];
+    }
+    if (!decode(display, event, wire)) return 0;
+    if (event->type != x11::CLIENT_MESSAGE) return 1;
+    Connection& on = *x11::shared();
+    const Atoms& a = atoms(on);
+    Atom message = event->message.message;
+    if (message != a.enter && message != a.position && message != a.leave && message != a.drop) return 1;
+    {
+        std::lock_guard<std::mutex> held(state);
+        if (!watched.count(event->message.window)) return 1;
+    }
+    on.post(*event);
+    return 0;
+}
+
+// Again at every watch: a display opened where a closed one was has its own decoder
+void hook(x11::Display* display) {
+    std::lock_guard<std::mutex> held(hooking);
+    x11::WireToEvent before = x.XESetWireToEvent(display, x11::CLIENT_MESSAGE, intercept);
+    if (before != intercept) decoders[display] = before;
+}
+
 void listen(Connection& on) {
     static std::once_flag once;
-    std::call_once(once, [&] { on.run([&] { on.other = [&on](const Event& e) { targeted(on, e); }; }); });
+    std::call_once(once, [&] {
+        on.run([&] {
+            atoms(on);
+            on.other = [&on](const Event& e) { targeted(on, e); };
+        });
+    });
+}
+
+/** The connection standing for a window toolkit in tests. */
+x11::Display* testHost() {
+    static x11::Display* host = x11::shared() ? x.XOpenDisplay(nullptr) : nullptr;
+    return host;
 }
 
 // ── The source ──────────────────────────────────────────────────────────────────────────────────
@@ -376,30 +418,24 @@ void showCursor(Connection& on, Window window, int effect) {
 
 // ── The window ──────────────────────────────────────────────────────────────────────────────────
 
-bool watch(intptr_t handle, Target* given) {
+bool watch(intptr_t handle, intptr_t display, Target* given) {
     std::shared_ptr<Target> target(given);
     Connection* on = x11::shared();
     Window window = (Window) handle;
+    if (!on || !window || !display) return false;
+    listen(*on);
     bool done = false;
-    if (on && window) {
-        listen(*on);
-        on->run([&] {
-            std::lock_guard<std::mutex> held(state);
-            if (watched.count(window)) return;
-            const Atoms& a = atoms(*on);
-            Watched each = {target, 0, 0, false, false};
-            each.hadProxy = value(*on, window, a.proxy, each.proxyBefore);
-            each.hadAware = value(*on, window, a.aware, each.awareBefore);
-            setValue(*on, on->window, a.proxy, x11::WINDOW_TYPE, on->window);
-            setValue(*on, on->window, a.aware, x11::ATOM_TYPE, VERSION);
-            setValue(*on, window, a.proxy, x11::WINDOW_TYPE, on->window);
-            if (!each.hadAware) setValue(*on, window, a.aware, x11::ATOM_TYPE, VERSION);
-            unsigned long check = 0;
-            if (!value(*on, window, a.proxy, check) || check != on->window) return;
-            watched[window] = each;
-            done = true;
-        });
-    }
+    on->run([&] {
+        std::lock_guard<std::mutex> held(state);
+        if (watched.count(window)) return;
+        const Atoms& a = atoms(*on);
+        unsigned long version = 0;
+        Watched each = {target, value(*on, window, a.aware, version)};
+        if (!each.hadAware) setValue(*on, window, a.aware, x11::ATOM_TYPE, VERSION);
+        watched[window] = each;
+        done = true;
+    });
+    if (done) hook((x11::Display*) display);
     return done;
 }
 
@@ -413,12 +449,8 @@ void unwatch(intptr_t handle) {
         std::lock_guard<std::mutex> held(state);
         auto found = watched.find(window);
         if (found == watched.end()) return;
-        const Atoms& a = atoms(*on);
-        const Watched& each = found->second;
-        if (each.hadProxy) setValue(*on, window, a.proxy, x11::WINDOW_TYPE, each.proxyBefore);
-        else x.XDeleteProperty(on->display, window, a.proxy);
-        if (!each.hadAware) x.XDeleteProperty(on->display, window, a.aware);
-        target = each.target;
+        if (!found->second.hadAware) x.XDeleteProperty(on->display, window, atoms(*on).aware);
+        target = found->second.target;
         watched.erase(found);
     });
     last.erase(window);
@@ -535,11 +567,23 @@ int drag(const std::vector<Form>& forms, int allowed, void (*tick)(void*), void*
 // ── Tests ───────────────────────────────────────────────────────────────────────────────────────
 
 intptr_t testWindow() {
-    Connection* on = x11::shared();
-    if (!on) return 0;
-    Window window = 0;
-    on->run([&] { window = x.XCreateSimpleWindow(on->display, on->root, 0, 0, 200, 100, 0, 0, 0); });
+    x11::Display* host = testHost();
+    if (!host) return 0;
+    Window window = x.XCreateSimpleWindow(host, x.XDefaultRootWindow(host), 0, 0, 200, 100, 0, 0, 0);
+    // There for our connection before this returns
+    x.XSync(host, 0);
     return (intptr_t) window;
+}
+
+intptr_t testDisplay() {
+    return (intptr_t) testHost();
+}
+
+void testEvents() {
+    x11::Display* host = testHost();
+    if (!host) return;
+    Event event;
+    while (x.XPending(host)) x.XNextEvent(host, &event);
 }
 
 bool testPointer(intptr_t handle, int px, int py, int button) {
@@ -583,12 +627,16 @@ int testDrop(intptr_t handle, const std::vector<Form>& forms, int px, int py, in
         source.position(rx, ry, 0);
     });
     if (!started) return -1;
-    int effect = source.release([] { pump(); });
+    auto host = [] {
+        testEvents();
+        pump();
+    };
+    int effect = source.release(host);
     peer->run([&] { source.end(); });
     // The leave of a refused drag is still on its way
     Clock::time_point from = Clock::now();
     while (since(from) < 100) {
-        pump();
+        host();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     return effect;

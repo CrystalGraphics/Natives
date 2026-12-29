@@ -26,6 +26,10 @@ public class DesktopDragTest {
         assumeTrue(window != 0);
     }
 
+    private static boolean watch(DesktopDrag.Target target) {
+        return DesktopDrag.watch(window, NativeDesktop.testDisplay(), target);
+    }
+
     private static class Recorder implements DesktopDrag.Target {
         final List<String> seen = new ArrayList<>();
         int answer;
@@ -58,8 +62,8 @@ public class DesktopDragTest {
     public void aDropArrivesWhereItWasLetGoWithItsText() {
         Recorder recorder = new Recorder();
         recorder.answer = DesktopDrag.COPY;
-        assertTrue(DesktopDrag.watch(window, recorder));
-        assertFalse("twice", DesktopDrag.watch(window, new Recorder()));
+        assertTrue(watch(recorder));
+        assertFalse("twice", watch(new Recorder()));
         assertEquals(DesktopDrag.COPY, dropText("five \uD83D\uDC3A"));
         DesktopDrag.unwatch(window);
         assertEquals("over 20,30", recorder.seen.get(0));
@@ -70,7 +74,7 @@ public class DesktopDragTest {
     @Test
     public void aRefusedDragIsNeverDropped() {
         Recorder recorder = new Recorder();
-        assertTrue(DesktopDrag.watch(window, recorder));
+        assertTrue(watch(recorder));
         assertEquals(DesktopDrag.NONE, dropText("no"));
         DesktopDrag.unwatch(window);
         assertEquals("leave", recorder.seen.get(recorder.seen.size() - 1));
@@ -78,7 +82,7 @@ public class DesktopDragTest {
 
     @Test
     public void aTargetThatThrowsRefusesAndTheWindowGoesOn() {
-        assertTrue(DesktopDrag.watch(window, new DesktopDrag.Target() {
+        assertTrue(watch(new DesktopDrag.Target() {
             @Override
             public int over(DesktopDrag.Incoming drag) {
                 throw new IllegalStateException("expected by this test");
@@ -103,7 +107,7 @@ public class DesktopDragTest {
             }
         };
         recorder.answer = DesktopDrag.COPY;
-        assertTrue(DesktopDrag.watch(window, recorder));
+        assertTrue(watch(recorder));
         dropText("close");
         assertTrue(recorder.seen.toString(), recorder.seen.contains("drop [text/plain] close"));
         assertEquals("unwatched", -1, dropText("late"));
@@ -114,13 +118,14 @@ public class DesktopDragTest {
         assumeTrue("linux".equalsIgnoreCase(System.getProperty("os.name")));
         Recorder recorder = new Recorder();
         recorder.answer = DesktopDrag.COPY;
-        assertTrue(DesktopDrag.watch(window, recorder));
+        assertTrue(watch(recorder));
         assumeTrue("no XTest", NativeDesktop.testPointer(window, 20, 30, 1));
         final int[] frames = {0};
         int done = DesktopDrag.start(Collections.singletonMap(DesktopClipboard.TEXT, "out".getBytes(StandardCharsets.UTF_8)),
                 DesktopDrag.COPY | DesktopDrag.MOVE, new Runnable() {
                     @Override
                     public void run() {
+                        NativeDesktop.testEvents();
                         int frame = ++frames[0];
                         if (frame == 3) NativeDesktop.testPointer(window, 40, 50, -1);
                         // Let go once it has had time to hear the target; the second is in case the first is lost

@@ -147,8 +147,26 @@ NATIVE(jboolean, write)(JNIEnv* env, jclass, jobjectArray formats, jobjectArray 
     return desktop::write(forms(env, formats, data));
 }
 
-NATIVE(jboolean, watch)(JNIEnv* env, jclass, jlong window, jobject bridge) {
+NATIVE(jboolean, watch)(JNIEnv* env, jclass, jlong window, jlong display, jobject bridge) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    return desktop::watch((intptr_t) window, (intptr_t) display, new JavaTarget(env, bridge));
+#else
     return desktop::watch((intptr_t) window, new JavaTarget(env, bridge));
+#endif
+}
+
+NATIVE(jlong, testDisplay)(JNIEnv*, jclass) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    return (jlong) desktop::testDisplay();
+#else
+    return 0;
+#endif
+}
+
+NATIVE(void, testEvents)(JNIEnv*, jclass) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    desktop::testEvents();
+#endif
 }
 
 NATIVE(void, unwatch)(JNIEnv*, jclass, jlong window) {

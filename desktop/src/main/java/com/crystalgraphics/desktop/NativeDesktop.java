@@ -38,7 +38,12 @@ final class NativeDesktop {
 
     static native boolean write(String[] formats, byte[][] data);
 
-    static native boolean watch(long window, DesktopDrag.Bridge bridge);
+    static native boolean watch(long window, long display, DesktopDrag.Bridge bridge);
+
+    /** X11's: the connection {@link #testWindow} is on, and reading it as its toolkit would. */
+    static native long testDisplay();
+
+    static native void testEvents();
 
     static native void unwatch(long window);
 

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -53,6 +54,8 @@ union Event {
 };
 struct ErrorEvent { int type; Display* display; };
 typedef int (*ErrorHandler)(Display*, ErrorEvent*);
+/** How Xlib turns the server's bytes into an event of one type, per connection. */
+typedef int (*WireToEvent)(Display*, Event*, void*);
 
 enum {
     DESTROY_NOTIFY = 17, PROPERTY_NOTIFY = 28, SELECTION_CLEAR = 29, SELECTION_REQUEST = 30, SELECTION_NOTIFY = 31,
@@ -91,6 +94,8 @@ const size_t LARGEST = 256u * 1024 * 1024;
     X(XKeysymToKeycode, unsigned char, Display*, unsigned long) \
     X(XDefineCursor, int, Display*, Window, Cursor) \
     X(XMapRaised, int, Display*, Window) \
+    X(XSync, int, Display*, int) \
+    X(XESetWireToEvent, WireToEvent, Display*, int, WireToEvent) \
     X(XUndefineCursor, int, Display*, Window) \
     X(XSetErrorHandler, ErrorHandler, ErrorHandler)
 
@@ -141,6 +146,9 @@ public:
     /** Runs {@code job} on the connection's thread and waits for it. */
     void run(const std::function<void()>& job);
 
+    /** Handles an event another connection read, on the connection's thread. Any thread. */
+    void post(const Event& event);
+
     Display* display = nullptr;
     Window root = 0, window = 0;
     size_t chunk = 0;
@@ -190,7 +198,8 @@ private:
     int fixesEvent = -1;
     std::chrono::steady_clock::time_point askedAt;
 
-    std::mutex calls, lock;
+    std::mutex calls, lock, posting;
+    std::deque<Event> posted;
     std::condition_variable finished;
     const std::function<void()>* job = nullptr;
     bool done = false;
@@ -201,6 +210,7 @@ private:
     void answer(const RequestEvent& asked);
     bool give(Owned& from, Window requestor, Atom target, Atom property);
     void askTargets();
+    void drain();
 };
 
 /** The connection the clipboard and drags of this process use. */

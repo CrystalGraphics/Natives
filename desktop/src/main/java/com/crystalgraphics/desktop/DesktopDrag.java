@@ -9,7 +9,7 @@ import java.util.Map;
  * Drag and drop between a window of yours and other programs, natively, in the formats of {@link DesktopClipboard}:
  * {@link #watch} takes what they drop on the window, and {@link #start} drags content out of it.
  *
- * <p>Taking drops, with the window's native handle ({@code HWND} on Windows, the X11 {@code Window} on Linux):</p>
+ * <p>Taking drops, with the window's native handle ({@code HWND} on Windows):</p>
  *
  * <pre>{@code
  * DesktopDrag.watch(hwnd, new DesktopDrag.Target() {
@@ -24,10 +24,12 @@ import java.util.Map;
  * });
  * }</pre>
  *
- * <p>X11 has no system loop that calls a window back, so hand the drags over once a frame; elsewhere the call does
- * nothing:</p>
+ * <p>On X11 pass the toolkit's {@code Display*} too, since a window's drags reach only the connection that made it; and
+ * there is no system loop that calls a window back, so hand the drags over once a frame:</p>
  *
  * <pre>{@code
+ * DesktopDrag.watch(glfwGetX11Window(window), glfwGetX11Display(), target);
+ *
  * glfwPollEvents();
  * DesktopDrag.pump();     // the Target's methods run in here
  * }</pre>
@@ -146,7 +148,15 @@ public final class DesktopDrag {
 
     /** Takes the drops on {@code window} until {@link #unwatch}; {@code false} where it couldn't. */
     public static boolean watch(long window, Target target) {
-        return DesktopClipboard.isAvailable() && NativeDesktop.watch(window, new Bridge(target));
+        return watch(window, 0, target);
+    }
+
+    /**
+     * As {@link #watch(long, Target)}, with the {@code Display*} of the connection that made the window: needed on X11,
+     * ignored elsewhere.
+     */
+    public static boolean watch(long window, long display, Target target) {
+        return DesktopClipboard.isAvailable() && NativeDesktop.watch(window, display, new Bridge(target));
     }
 
     /** Gives the window's drops back. Call it before the window goes. */

@@ -54,10 +54,16 @@ std::string isolate();
 std::string station();
 
 #if !defined(_WIN32) && !defined(__APPLE__)
+/** As watch above, with the toolkit's Display* the window's messages are read by. */
+bool watch(intptr_t window, intptr_t display, Target* target);
 /** Hands queued drags to their targets, on the thread that pumps the window. */
 void pump();
 /** Gives what we hold to the clipboard manager, before the process goes. */
 void persist();
+
+// For tests: the connection that holds testWindow, as a toolkit would, and reads it.
+intptr_t testDisplay();
+void testEvents();
 
 // For tests: a second connection, as another program.
 intptr_t testPeer();
