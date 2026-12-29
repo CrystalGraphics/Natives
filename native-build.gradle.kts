@@ -5,6 +5,13 @@
 // and linked into one shared library. Zig and the JNI headers are shared too.
 //
 // Applied via: apply(from = "../native-build.gradle.kts") in a module's build.gradle.kts
+//
+// A library's `files`, `defines` and `flags` can differ by target: `.windows`, `.x64` and `.windows-x64`
+// variants add to the plain key. An include may start `module:` (this module, not the library's source) and
+// name `{platform}`, as checked-in configuration does. `.asm` files are assembled with NASM.
+//
+//   nativeBuild.lib.x.includes=module:native/config/{platform}, src
+//   nativeBuild.lib.x.files.x64=src/x86/cpu.c, src/x86/mc.asm
 // =============================================================================
 @file:Suppress("DEPRECATION")
 import java.net.URL
@@ -58,8 +65,6 @@ data class NativeLibConfig(
     val sourceRoot: String,     // extracted directory name (for download:)
     val srcDirs: List<String>,
     val includes: List<String>,
-    val defines: List<String>,
-    val files: List<String>,    // explicit file list (empty = glob)
     val includesFrom: List<String>,
     val overrides: String,      // local override path
     val objPrefix: String,
@@ -109,8 +114,6 @@ fun parseLibConfig(name: String): NativeLibConfig {
         sourceRoot = prop("sourceRoot") ?: "",
         srcDirs = prop("srcDirs")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("."),
         includes = prop("includes")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
-        defines = prop("defines")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
-        files = prop("files")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
         includesFrom = prop("includesFrom")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
         overrides = prop("overrides") ?: "",
         objPrefix = prop("objPrefix") ?: "${name}_",
@@ -373,6 +376,22 @@ fun extractTar(archive: File, destDir: File, logger: org.gradle.api.logging.Logg
     }
 }
 
+/** A library's list for one target: the plain key, then its OS, processor and platform variants. */
+fun targetList(lib: NativeLibConfig, key: String, platform: String): List<String> =
+    listOf("", ".${platform.substringBefore('-')}", ".${platform.substringAfter('-')}", ".$platform").flatMap { suffix ->
+        (findProperty("nativeBuild.lib.${lib.name}.$key$suffix") as? String)
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+    }
+
+fun includeDirsOf(lib: NativeLibConfig, srcRoot: File, platform: String): List<File> = lib.includes.map { path ->
+    val at = path.replace("{platform}", platform)
+    when {
+        at.startsWith("module:") -> file(at.removePrefix("module:"))
+        at == "." -> srcRoot
+        else -> File(srcRoot, at)
+    }
+}
+
 /**
  * Resolve the source root directory for a library.
  * - download: depsDir/<sourceRoot>  (sourceRoot is required for download sources)
@@ -400,9 +419,12 @@ fun resolveSourceRoot(lib: NativeLibConfig): File = when (lib.sourceType) {
  * Collect source files for a library.
  * If `files` is specified, use the explicit list. Otherwise glob by extension in srcDirs.
  */
-fun collectSourceFiles(lib: NativeLibConfig, srcRoot: File): List<File> {
-    if (lib.files.isNotEmpty()) {
-        return lib.files.map { File(srcRoot, it) }.filter { it.exists() }
+fun collectSourceFiles(lib: NativeLibConfig, srcRoot: File, platform: String): List<File> {
+    val listed = targetList(lib, "files", platform)
+    if (listed.isNotEmpty()) {
+        val files = listed.map { File(srcRoot, it) }
+        files.filterNot { it.exists() }.forEach { logger.warn("${lib.name}: listed source is missing: $it") }
+        return files.filter { it.exists() }
     }
     val extensions = when (lib.type) {
         "c" -> setOf("c")
@@ -413,6 +435,58 @@ fun collectSourceFiles(lib: NativeLibConfig, srcRoot: File): List<File> {
         val dir = if (dirPath == ".") srcRoot else File(srcRoot, dirPath)
         dir.listFiles()?.filter { it.extension in extensions }?.toList() ?: emptyList()
     }
+}
+
+// =============================================================================
+// NASM, for the x86 assembly of a library that lists .asm files. Pinned on Windows; elsewhere the system's.
+// =============================================================================
+val nasmVersion = "2.16.03"
+val nasmSha256 = "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6"
+val nasmDir = File(nativesRepo, "build/nasm")
+val needsNasm: Boolean = libConfigs.any { lib ->
+    properties.any { (key, value) -> key.startsWith("nativeBuild.lib.${lib.name}.files") && value.toString().contains(".asm") }
+}
+
+fun isWindowsHost(): Boolean = System.getProperty("os.name", "").lowercase().contains("win")
+
+fun findNasm(): File? {
+    (findProperty("nasmExe") as? String)?.let { return File(it) }
+    val name = if (isWindowsHost()) "nasm.exe" else "nasm"
+    return ((System.getenv("PATH") ?: "").split(File.pathSeparator).map { File(it, name) }
+            + File(nasmDir, "nasm-$nasmVersion/$name")).firstOrNull { it.isFile }
+}
+
+tasks.register("downloadNasm") {
+    group = "native build"
+    description = "Download NASM $nasmVersion on Windows"
+    notCompatibleWithConfigurationCache("Downloads and extracts archive files")
+    doNotTrackState("External tool download")
+
+    onlyIf { needsNasm && isWindowsHost() && findNasm() == null }
+
+    doLast {
+        val archive = File(nasmDir, "nasm-$nasmVersion-win64.zip")
+        downloadFile("https://www.nasm.us/pub/nasm/releasebuilds/$nasmVersion/win64/${archive.name}", archive)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        if (digest != nasmSha256) {
+            archive.delete()
+            throw GradleException("NASM download is not the pinned one: sha256 $digest")
+        }
+        ZipInputStream(archive.inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.filter { !it.isDirectory && it.name.endsWith("/nasm.exe") }.forEach {
+                val out = File(nasmDir, "nasm-$nasmVersion/nasm.exe")
+                out.parentFile.mkdirs()
+                out.outputStream().use { sink -> zip.copyTo(sink) }
+            }
+        }
+    }
+}
+
+fun nasmFormat(target: String): String = when {
+    target.contains("windows") -> "win64"
+    target.contains("macos") -> "macho64"
+    else -> "elf64"
 }
 
 // =============================================================================
@@ -547,13 +621,15 @@ tasks.register("downloadNativeDeps") {
 tasks.register("buildNatives") {
     group = "native build"
     description = "Cross-compile $libraryName for all targets using Zig"
-    dependsOn("downloadZig", "downloadNativeDeps")
+    dependsOn("downloadZig", "downloadNasm", "downloadNativeDeps")
     notCompatibleWithConfigurationCache("Executes Zig compiler via ProcessBuilder")
     doNotTrackState("Native cross-compilation via external toolchain")
 
     doLast {
         val zigExe = resolveZigExe()
         logger.lifecycle("Using Zig: ${zigExe.absolutePath}")
+        val nasmExe = if (needsNasm) findNasm() ?: throw GradleException(
+            "NASM not found. Install nasm $nasmVersion (apt install nasm, brew install nasm), or pass -PnasmExe=") else null
 
         // Resolve source roots and validate
         val sourceRoots = mutableMapOf<String, File>()
@@ -582,30 +658,6 @@ tasks.register("buildNatives") {
             }
         }
 
-        // Resolve include directories per library (absolute paths)
-        // Map: libName -> list of absolute include dirs
-        val resolvedIncludes = mutableMapOf<String, List<File>>()
-        for (lib in libConfigs) {
-            val srcRoot = sourceRoots[lib.name]!!
-            val ownIncludes = lib.includes.map { relPath ->
-                if (relPath == ".") srcRoot else File(srcRoot, relPath)
-            }
-            resolvedIncludes[lib.name] = ownIncludes
-        }
-
-        // Collect source files per library
-        val sourceFiles = mutableMapOf<String, List<File>>()
-        for (lib in libConfigs) {
-            sourceFiles[lib.name] = collectSourceFiles(lib, sourceRoots[lib.name]!!)
-        }
-
-        // Print configuration
-        logger.lifecycle("=== Native build configuration ===")
-        for (lib in libConfigs) {
-            val count = sourceFiles[lib.name]!!.size
-            val ext = if (lib.type == "c") "C" else "C++"
-            logger.lifecycle("${lib.name}: $count $ext files")
-        }
         logger.lifecycle("Targets:  $nativeTargets")
         logger.lifecycle("Flags:    $cOptLevel $cDebugLevel $cppStandard")
         logger.lifecycle("Output:   $libraryName")
@@ -631,7 +683,7 @@ tasks.register("buildNatives") {
             val allObjects = mutableListOf<File>()
 
             for ((libIdx, lib) in libConfigs.withIndex()) {
-                val files = sourceFiles[lib.name]!!
+                val files = collectSourceFiles(lib, sourceRoots[lib.name]!!, platformDir)
                 if (files.isEmpty()) {
                     logger.lifecycle("  [${libIdx + 1}/${libConfigs.size}] ${lib.name} — no source files, skipping")
                     continue
@@ -640,10 +692,11 @@ tasks.register("buildNatives") {
 
                 // Build include path: own includes + includesFrom dependencies
                 val includeDirs = mutableListOf<File>()
-                includeDirs.addAll(resolvedIncludes[lib.name] ?: emptyList())
+                includeDirs.addAll(includeDirsOf(lib, sourceRoots[lib.name]!!, platformDir))
                 for (depName in lib.includesFrom) {
-                    includeDirs.addAll(resolvedIncludes[depName]
-                        ?: throw GradleException("${lib.name}.includesFrom references unknown library: $depName"))
+                    val dep = libConfigs.find { it.name == depName }
+                        ?: throw GradleException("${lib.name}.includesFrom references unknown library: $depName")
+                    includeDirs.addAll(includeDirsOf(dep, sourceRoots[depName]!!, platformDir))
                 }
                 // Add JNI headers if flagged
                 if (lib.jniHeaders) {
@@ -652,13 +705,22 @@ tasks.register("buildNatives") {
                 }
 
                 // Build defines
-                val defineFlags = lib.defines.map { d -> "-D$d" }
+                val defineFlags = targetList(lib, "defines", platformDir).map { d -> "-D$d" }
+                val libFlags = targetList(lib, "flags", platformDir)
 
                 // Compile each source file
                 val compiles = files.map { srcFile ->
                     // Generate unique obj name: prefix + parent-dir + filename
                     val parentHint = srcFile.parentFile?.name?.let { if (it == "." || it == "cpp" || it == "src") "" else "${it}_" } ?: ""
                     val obj = File(tgtObjDir, "${lib.objPrefix}${parentHint}${srcFile.nameWithoutExtension}.o")
+
+                    if (srcFile.extension == "asm") {
+                        // NASM wants a separator on each include directory
+                        val cmd = mutableListOf(nasmExe!!.absolutePath, "-f", nasmFormat(zigTarget))
+                        includeDirs.forEach { cmd.add("-I"); cmd.add(it.absolutePath + "/") }
+                        cmd.addAll(listOf("-o", obj.absolutePath, srcFile.absolutePath))
+                        return@map java.util.concurrent.Callable { runCommand(cmd, logger = logger); obj }
+                    }
 
                     val compiler = if (lib.type == "c") "cc" else "c++"
                     val cmd = mutableListOf(
@@ -668,6 +730,7 @@ tasks.register("buildNatives") {
                     )
                     if (lib.type == "cpp") cmd.add(cppStandard)
                     cmd.addAll(defineFlags)
+                    cmd.addAll(libFlags)
                     cmd.addAll(listOf("-o", obj.absolutePath, srcFile.absolutePath))
                     for (inc in includeDirs) { cmd.add("-I"); cmd.add(inc.absolutePath) }
 
@@ -675,7 +738,7 @@ tasks.register("buildNatives") {
                 }
                 val objects = pool.invokeAll(compiles).map { it.get() }
                 allObjects.addAll(objects)
-                logger.lifecycle("    ${objects.size} ${if (lib.type == "c") "C" else "C++"} files")
+                logger.lifecycle("    ${objects.size} files")
             }
 
             // Link all objects into shared library

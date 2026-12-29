@@ -10,6 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
+      # dav1d's x86 assembly
+      - run: sudo apt-get update && sudo apt-get install -y nasm
       - run: ./gradlew buildNatives
       - uses: actions/upload-artifact@v4
         with:
