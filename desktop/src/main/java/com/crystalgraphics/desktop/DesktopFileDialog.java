@@ -20,7 +20,10 @@ import java.util.List;
  *       the window's.</li>
  *   <li>It picks files or folders, never both: the system's dialog can't.</li>
  *   <li>{@code filters} are pairs of name and patterns, ignored for folders.</li>
- *   <li>Windows only, so far: {@link #isAvailable()} says.</li>
+ *   <li>Windows' {@code IFileOpenDialog}, macOS' {@code NSOpenPanel}, or on Linux the XDG portal's chooser, where a
+ *       session runs one: {@link #isAvailable()} says.</li>
+ *   <li>macOS has no list of types to pick from, so every filter's files are allowed at once; {@code window} is
+ *       ignored there, and the panel is a sheet on the program's key window.</li>
  * </ul>
  */
 public final class DesktopFileDialog {

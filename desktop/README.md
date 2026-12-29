@@ -2,7 +2,7 @@
 
 Part of [Natives](../README.md), the native code of CrystalGraphics.
 
-**The operating system's clipboard, drag-and-drop and file icons, for a Java program that already has a window.** A small C++
+**The operating system's clipboard, drag-and-drop, file icons and open dialog, for a Java program that already has a window.** A small C++
 library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
 
 Window toolkits give Java very little here: GLFW copies plain text only and takes dropped files, LWJGL 2 takes
@@ -16,7 +16,8 @@ Written and maintained by the CG team.
 
 Which formats it offers on each system, and how a drag behaves, follow **Chromium** (BSD-3-Clause):
 `ui/base/clipboard/clipboard_win.cc`, `clipboard_util_win.cc`, `clipboard_mac.mm` and
-`ui/base/dragdrop/os_exchange_data_provider_win.cc`. Each source file names what it follows.
+`ui/base/dragdrop/os_exchange_data_provider_win.cc`; the open dialog follows
+`ui/shell_dialogs/select_file_dialog_linux_portal.cc` and `select_file_dialog_bridge.mm`. Each source file names what it follows.
 
 ## What works where
 
@@ -29,6 +30,7 @@ Which formats it offers on each system, and how a drag behaves, follow **Chromiu
 | Drops from other programs | ✅ | no | ✅ |
 | Dragging out to other programs | ✅ | no | ✅ |
 | File type and program icons | ✅ | ✅ | types only, from the icon theme |
+| Open dialog, for files or a folder | ✅ | built, never run | through the XDG portal |
 
 - **✅ means its tests pass there.** *Built, never run* means the binary compiles and ships, and nobody has run it on
   that system.

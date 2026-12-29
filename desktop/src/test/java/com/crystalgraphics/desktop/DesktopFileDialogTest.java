@@ -17,12 +17,19 @@ public class DesktopFileDialogTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
+    private static final String OS = System.getProperty("os.name");
+
     @BeforeClass
     public static void onlyWhereTheSystemHasOne() {
-        assumeTrue(System.getProperty("os.name").startsWith("Windows"));
-        assertTrue(DesktopFileDialog.isAvailable());
-        // A window station of our own, so no dialog appears on anyone's screen
-        NativeDesktop.isolate();
+        if (OS.startsWith("Windows")) {
+            assertTrue(DesktopFileDialog.isAvailable());
+            // A window station of our own, so no dialog appears on anyone's screen
+            NativeDesktop.isolate();
+        } else if (OS.startsWith("Mac")) {
+            assertTrue(DesktopFileDialog.isAvailable());
+        } else {
+            assumeTrue("no portal in this session", DesktopFileDialog.isAvailable());
+        }
     }
 
     /** Shows it on a thread of its own, as a caller does, and runs {@code with} until it is answered. */
@@ -42,6 +49,7 @@ public class DesktopFileDialogTest {
 
     @Test
     public void acceptingAFolderDialogAnswersTheFolderItShows() throws Exception {
+        assumeTrue("only Windows' dialog can be accepted from here", OS.startsWith("Windows"));
         File start = folder.newFolder("qu\u00eate");
         DesktopFileDialog dialog = new DesktopFileDialog("Pick", start.getCanonicalPath(), true, false);
         List<String> picked = answered(dialog, () -> dialog.answer(true));
