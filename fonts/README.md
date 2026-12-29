@@ -1,14 +1,19 @@
-# FreeType + MSDFgen + HarfBuzz Java Bindings
+# Fonts: FreeType, HarfBuzz, MSDFgen and OTS
 
 Part of [Natives](../README.md), the native code of CrystalGraphics.
 
-JNI bindings for [FreeType](https://freetype.org/), [MSDFgen](https://github.com/Chlumsky/msdfgen), and [HarfBuzz](https://harfbuzz.github.io/) — designed for LWJGL 2.9.3 and Java 8 compatibility.
+Java bindings for everything it takes to get from a font file to text on screen, in one native library. Java 8+.
 
-This is a unified native bindings library that provides:
-- **FreeType**: Font loading, glyph rasterization, bitmap rendering
-- **MSDFgen**: Multi-Channel Signed Distance Field generation for GPU text rendering
-- **HarfBuzz**: OpenType text shaping with full Unicode support
+| What | Does | Java |
+|---|---|---|
+| [FreeType](https://freetype.org/) | loads fonts and rasterises glyphs | `com.crystalgraphics.freetype` |
+| [HarfBuzz](https://harfbuzz.github.io/) | shapes text: which glyphs, and where each goes | `com.crystalgraphics.harfbuzz`; `com.crystalgraphics.text` joins it to FreeType |
+| [MSDFgen](https://github.com/Chlumsky/msdfgen) | makes distance-field glyphs that stay sharp at any size | `com.crystalgraphics.msdfgen` |
+| [OTS](https://github.com/khaledhosny/ots) | checks a font from a stranger and rewrites it, before FreeType reads it | `com.crystalgraphics.ots` |
 
+OTS reads WOFF and WOFF2 web fonts too. It unpacks them with [woff2](https://github.com/google/woff2),
+[Brotli](https://github.com/google/brotli) and [zlib](https://zlib.net/), which are built into the library for OTS
+alone: none of the three has a Java API.
 
 ## Supported Platforms
 
@@ -81,6 +86,17 @@ bitmap.free();
 shape.free();
 ```
 
+## Quick Start — OTS
+
+Run any font you didn't ship through it first: a download, or one a server sent.
+
+```java
+byte[] safe = OTSSanitizer.sanitize(downloaded, 128 << 20);   // TTF, OTF, TTC, WOFF or WOFF2 in; TTF, OTF or TTC out
+```
+
+It throws `IllegalArgumentException`, saying why, for a font it refuses or one over the size cap. Tables it cannot
+check are dropped, Graphite and AAT shaping (`morx`) among them.
+
 ## Native Library Loading
 
 One library holds all of it, `freetype_msdfgen_harfbuzz_jni`, loaded the first time it's needed: from the jar, then
@@ -110,20 +126,19 @@ and troubleshooting.
 - `MSDFTransform` - projection + distance range configuration
 - All native objects must be explicitly `free()`'d
 
-## Dependencies
+## What is built in
 
-- **FreeType** 2.13.2 (statically linked)
-- **HarfBuzz** 8.3.0 (statically linked)
-- **MSDFgen** v1.13 (statically linked)
-- **OTS** 9.2.0, with **woff2**, **Brotli** 1.1.0 (decoder) and **zlib** 1.3.1 (statically linked): `OTSSanitizer`
-- **Java** 8+
-- No LWJGL 3.x dependency
+All statically linked, so there is nothing else to install:
 
-## Version Compatibility
-
-| This Library | FreeType | HarfBuzz | MSDFgen | Java | LWJGL 2.x |
-|--------------|----------|----------|---------|------|-----------|
-| 1.0.0        | 2.13.2   | 8.3.0    | v1.13   | 8+   | 2.9.3+    |
+| Library | Version | Used by |
+|---|---|---|
+| FreeType | 2.13.2 | |
+| HarfBuzz | 8.3.0 | |
+| MSDFgen | 1.13 | |
+| OTS | 9.2.0 | |
+| woff2 | `4edca8e` | OTS |
+| Brotli (decoder) | 1.1.0 | woff2 |
+| zlib | 1.3.1 | OTS |
 
 ## License
 
