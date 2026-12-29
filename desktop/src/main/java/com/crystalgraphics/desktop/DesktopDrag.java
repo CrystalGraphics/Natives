@@ -6,7 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Drags between a window and other programs, in the formats of {@link DesktopClipboard}.
+ * Drag and drop between a window of yours and other programs, natively, in the formats of {@link DesktopClipboard}:
+ * {@link #watch} takes what they drop on the window, and {@link #start} drags content out of it.
  *
  * <p>Taking drops, with the window's native handle ({@code HWND} on Windows):</p>
  *
@@ -23,7 +24,7 @@ import java.util.Map;
  * });
  * }</pre>
  *
- * <p>Dragging out, when the player has pressed and moved on something that can leave:</p>
+ * <p>Dragging out, when the user has pressed and moved on something that can leave:</p>
  *
  * <pre>{@code
  * Map<String, byte[]> forms = new LinkedHashMap<>();
@@ -33,7 +34,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>Call both on the thread that pumps the window's events.</li>
- *   <li>{@link #start} returns when the player lets go. Its {@code during} is how the window keeps drawing.</li>
+ *   <li>{@link #start} returns when the user lets go. Its {@code during} is how the window keeps drawing.</li>
  *   <li>An {@link Incoming} is good only inside the call it was handed to.</li>
  *   <li>What a target refuses goes to whoever took the window's drops before it, and files to a window that
  *       asked for {@code WM_DROPFILES}.</li>

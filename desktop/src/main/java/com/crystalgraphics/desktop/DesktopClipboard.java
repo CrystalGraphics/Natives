@@ -6,21 +6,31 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The system clipboard by format: a MIME name and its bytes.
+ * The operating system's clipboard, read and written natively: every format another program puts there, not only the
+ * text a Java window toolkit can reach. A format is a MIME name and its bytes; the library translates it to and from
+ * what each system calls it (on Windows {@code text/html} is "HTML Format" and {@code text/uri-list} a file drop).
+ *
+ * <p>It stands alone: any Java program with this module can use it, with no engine and no window toolkit.</p>
  *
  * <pre>{@code
  * if (DesktopClipboard.isAvailable() && DesktopClipboard.formats().contains(DesktopClipboard.PNG)) {
- *     byte[] png = DesktopClipboard.read(DesktopClipboard.PNG);
+ *     byte[] png = DesktopClipboard.read(DesktopClipboard.PNG);    // a screenshot someone copied
  * }
  * }</pre>
  *
  * <p>A write replaces what was there, with every form at once, so each program takes the one it understands:</p>
  *
  * <pre>{@code
- * Map<String, byte[]> forms = new LinkedHashMap<>();
+ * Map<String, byte[]> forms = new LinkedHashMap<>();               // the best form first
  * forms.put(DesktopClipboard.HTML, "<b>Five</b> fangs".getBytes(StandardCharsets.UTF_8));
  * forms.put(DesktopClipboard.TEXT, "Five fangs".getBytes(StandardCharsets.UTF_8));
  * DesktopClipboard.write(forms);
+ * }</pre>
+ *
+ * <p>Any name with a slash in it is carried as a format of its own, for a program's private data:</p>
+ *
+ * <pre>{@code
+ * DesktopClipboard.write(Collections.singletonMap("application/x-mymod-recipe", json));
  * }</pre>
  *
  * <ul>
@@ -28,9 +38,10 @@ import java.util.Map;
  *       the clipboard over.</li>
  *   <li>Another program can hold the clipboard. A read then answers nothing and a write {@code false}.</li>
  *   <li>Nothing over 256 MiB is read.</li>
- *   <li>Windows, macOS and X11 (a Wayland session through XWayland); with no display {@link #isAvailable()} is
- *       {@code false}.</li>
+ *   <li>Windows, macOS and X11 (a Wayland session through XWayland); with no display, or
+ *       {@code -Dcrystal.desktop=false}, {@link #isAvailable()} is {@code false} and every call does nothing.</li>
  *   <li>On X11 what was written is gone once the program exits, unless a clipboard manager kept it.</li>
+ *   <li>Inside CrystalGraphics call {@code CgClipboard}, which uses this where it can and works where it can't.</li>
  * </ul>
  */
 public final class DesktopClipboard {
