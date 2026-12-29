@@ -81,6 +81,22 @@ public class DesktopDragTest {
     }
 
     @Test
+    public void aTargetThatAcceptsWhileThePointerRestsGetsTheDrop() {
+        assumeTrue("linux".equalsIgnoreCase(System.getProperty("os.name")));
+        Recorder recorder = new Recorder() {
+            @Override
+            public int over(DesktopDrag.Incoming drag) {
+                super.over(drag);
+                return seen.size() > 1 ? DesktopDrag.COPY : DesktopDrag.NONE;
+            }
+        };
+        assertTrue(watch(recorder));
+        assertEquals(recorder.seen.toString(), DesktopDrag.COPY, dropText("late yes"));
+        DesktopDrag.unwatch(window);
+        assertTrue(recorder.seen.toString(), recorder.seen.contains("drop [text/plain] late yes"));
+    }
+
+    @Test
     public void aTargetThatThrowsRefusesAndTheWindowGoesOn() {
         assertTrue(watch(new DesktopDrag.Target() {
             @Override

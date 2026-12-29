@@ -71,7 +71,10 @@ public final class DesktopDrag {
 
     /** A window's answer to what another program drags over it. */
     public interface Target {
-        /** The pointer came in or moved: the effect a drop here would have, or {@link #NONE}. */
+        /**
+         * The pointer came in or moved: the effect a drop here would have, or {@link #NONE}. Asked again several times a
+         * second while the pointer rests, so answer cheaply; the last answer is what a drop is held to.
+         */
         int over(Incoming drag);
 
         /** The drop, answering what was done. */

@@ -25,9 +25,10 @@ namespace {
 
 const int VERSION = 5, COPY = 1, MOVE = 2, LINK = 4;
 const int SHIFT_KEY = 4, CONTROL_KEY = 8, ALT_KEY = 32;          // What Incoming::keys holds
-const unsigned SHIFT_MASK = 1, CONTROL_MASK = 4, MOD1_MASK = 8, BUTTONS = 0x100 | 0x400;
+const unsigned SHIFT_MASK = 1, CONTROL_MASK = 4, MOD1_MASK = 8, BUTTONS = 0x100 | 0x200 | 0x400;
 const unsigned long ESCAPE_KEYSYM = 0xff1b;
 const int STATUS_MS = 1000, FINISHED_MS = 3000, FRAME_MS = 8, REPEAT_MS = 200;
+const int REST_MS = 50;                                            // Chrome's dragover interval
 
 typedef std::chrono::steady_clock Clock;
 
@@ -118,6 +119,11 @@ struct Visit {
     int listed = 0;
 } visit;
 
+int keysOf(unsigned mask) {
+    return (mask & SHIFT_MASK ? SHIFT_KEY : 0) | (mask & CONTROL_MASK ? CONTROL_KEY : 0)
+            | (mask & MOD1_MASK ? ALT_KEY : 0);
+}
+
 void arrive(const Arrival& next) {
     std::lock_guard<std::mutex> held(state);
     // Only the newest position matters
@@ -162,8 +168,7 @@ void targeted(Connection& on, const Event& event) {
         int rx = 0, ry = 0, px = 0, py = 0;
         unsigned mask = 0;
         x.XQueryPointer(on.display, on.root, &root, &under, &rx, &ry, &px, &py, &mask);
-        int keys = (mask & SHIFT_MASK ? SHIFT_KEY : 0) | (mask & CONTROL_MASK ? CONTROL_KEY : 0)
-                | (mask & MOD1_MASK ? ALT_KEY : 0);
+        int keys = keysOf(mask);
         int allowed = a.effect((Atom) data[4]) | visit.listed;
         arrive({Arrival::OVER, visit.window, source, visit.types, wx, wy, allowed ? allowed : COPY, keys});
     } else if (message == a.leave) {
@@ -202,6 +207,43 @@ struct Dragged : Incoming {
 /** What the last position was answered with, which a drop is then held to. The window thread's alone. */
 std::map<Window, Arrival> last;
 std::map<Window, int> answered;
+/** Windows a drag is over, and when each target was last asked. The window thread's alone. */
+std::map<Window, Clock::time_point> resting;
+
+/**
+ * Moves {@code at} to where the pointer is now, while a button holds it. A source skips motion while it waits for an
+ * answer and may never send where the pointer came to rest (GTK does), and OLE gives the live position on Windows.
+ */
+void follow(Connection& on, Arrival& at) {
+    on.run([&] {
+        Window root = 0, child = 0;
+        int rx = 0, ry = 0, wx = 0, wy = 0;
+        unsigned mask = 0;
+        if (!x.XQueryPointer(on.display, at.window, &root, &child, &rx, &ry, &wx, &wy, &mask) || !(mask & BUTTONS)) return;
+        at.x = wx;
+        at.y = wy;
+        at.keys = keysOf(mask);
+    });
+}
+
+/**
+ * Asks the target under a drag and tells the source. A resting pointer sends no positions, and a source drops on the
+ * last answer it heard, so the target is asked again as OLE asks on Windows, and a changed answer is sent unprompted.
+ */
+void offerTo(Connection& on, Target& target, Arrival at, bool always) {
+    const Atoms& a = atoms(on);
+    follow(on, at);
+    last[at.window] = at;
+    Dragged drag(on, at);
+    int effect = target.over(drag) & at.allowed;
+    resting[at.window] = Clock::now();
+    if (!always && effect == answered[at.window]) return;
+    answered[at.window] = effect;
+    on.run([&] {
+        // Bit 1: keep sending positions
+        send(on, at.source, at.source, a.status, (long) at.window, (effect ? 1 : 0) | 2, 0, 0, (long) a.action(effect));
+    });
+}
 
 std::mutex hooking;
 std::map<x11::Display*, x11::WireToEvent> decoders;
@@ -455,11 +497,12 @@ void unwatch(intptr_t handle) {
     });
     last.erase(window);
     answered.erase(window);
+    resting.erase(window);
 }
 
 void pump() {
     // The whole cost of a frame with no drag
-    if (!waiting.load(std::memory_order_acquire)) return;
+    if (!waiting.load(std::memory_order_acquire) && resting.empty()) return;
     Connection& on = *x11::shared();
     const Atoms& a = atoms(on);
     for (;;) {
@@ -469,7 +512,7 @@ void pump() {
             std::lock_guard<std::mutex> held(state);
             if (inbox.empty()) {
                 waiting = false;
-                return;
+                break;
             }
             next = inbox.front();
             inbox.pop_front();
@@ -478,16 +521,9 @@ void pump() {
         }
         if (!target) continue;
         if (next.kind == Arrival::OVER) {
-            Dragged drag(on, next);
-            int effect = target->over(drag) & next.allowed;
-            last[next.window] = next;
-            answered[next.window] = effect;
-            on.run([&] {
-                // Bit 1: keep sending positions
-                send(on, next.source, next.source, a.status, (long) next.window, (effect ? 1 : 0) | 2, 0, 0,
-                        (long) a.action(effect));
-            });
+            offerTo(on, *target, next, true);
         } else if (next.kind == Arrival::DROP) {
+            resting.erase(next.window);
             int effect = answered[next.window];
             if (effect) {
                 Arrival where = last[next.window];
@@ -501,9 +537,21 @@ void pump() {
                         (long) a.action(effect), 0, 0);
             });
         } else {
+            resting.erase(next.window);
             answered[next.window] = 0;
             target->leave();
         }
+    }
+    std::vector<Window> due;
+    for (const auto& each : resting) if (since(each.second) >= REST_MS) due.push_back(each.first);
+    for (Window window : due) {
+        std::shared_ptr<Target> target;
+        {
+            std::lock_guard<std::mutex> held(state);
+            auto found = watched.find(window);
+            if (found != watched.end()) target = found->second.target;
+        }
+        if (target) offerTo(on, *target, last[window], false);
     }
 }
 
@@ -631,6 +679,11 @@ int testDrop(intptr_t handle, const std::vector<Form>& forms, int px, int py, in
         testEvents();
         pump();
     };
+    // Rests where it is, saying nothing more
+    for (Clock::time_point from = Clock::now(); since(from) < 4 * REST_MS;) {
+        host();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     int effect = source.release(host);
     peer->run([&] { source.end(); });
     // The leave of a refused drag is still on its way
