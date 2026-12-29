@@ -64,9 +64,6 @@ tasks.test {
         nativesDir.absolutePath
     }
     systemProperty("java.library.path", libPath)
-    // Also check system property for custom native path
-    systemProperty("freetype.harfbuzz.native.path",
-        System.getProperty("freetype.harfbuzz.native.path", ""))
 }
 
 fun detectPlatformDir(nativesDir: File): File? {

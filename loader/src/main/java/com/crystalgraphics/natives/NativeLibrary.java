@@ -17,14 +17,19 @@ import java.util.Arrays;
  *
  * <pre>
  * private static final NativeLibrary LIBRARY =
- *         new NativeLibrary("crystal_desktop", "crystal.desktop.native.path", Desktop.class);
+ *         new NativeLibrary("crystal_desktop", Desktop.class);
  *
  * LIBRARY.ensureLoaded();   // before the first native call
  * </pre>
  *
- * <p>It is looked for in the folder the system property names, then in the jar of the class given, under
- * {@code /natives/<platform>/}, then on {@code java.library.path}. From a jar it is unpacked into the temp folder,
- * one copy for each content, shared by every run.</p>
+ * <p>It is looked for in the jar of the class given, under {@code /natives/<platform>/}, then on
+ * {@code java.library.path}. From a jar it is unpacked into the temp folder, one copy for each content, shared by every
+ * run. A library the jar doesn't carry, such as one an application downloads, is handed over first:</p>
+ *
+ * <pre>
+ * LIBRARY.useFile(downloaded);
+ * LIBRARY.ensureLoaded();
+ * </pre>
  *
  * <ul>
  *   <li>{@link #ensureLoaded()} throws {@link UnsatisfiedLinkError} naming every place it looked, each time it's
@@ -37,31 +42,31 @@ public final class NativeLibrary {
     private static final String LOG_PREFIX = "[CrystalGraphics Natives] ";
 
     private final String name;
-    private final String pathProperty;
     private final Class<?> anchor;
     private volatile boolean loaded;
+    private File given;
 
-    public NativeLibrary(String name, String pathProperty, Class<?> anchor) {
+    public NativeLibrary(String name, Class<?> anchor) {
         this.name = name;
-        this.pathProperty = pathProperty;
         this.anchor = anchor;
+    }
+
+    /** Loads from {@code file} before looking anywhere else. Does nothing once the library is loaded. */
+    public synchronized void useFile(File file) {
+        given = file;
     }
 
     public synchronized void ensureLoaded() {
         if (loaded) return;
-        String custom = System.getProperty(pathProperty);
         Throwable error = null;
-        if (custom != null && !custom.isEmpty()) {
-            File file = new File(custom, fileName());
-            if (file.exists()) {
-                try {
-                    System.load(file.getAbsolutePath());
-                    loaded = true;
-                    System.err.println(LOG_PREFIX + "Loaded " + file.getAbsolutePath());
-                    return;
-                } catch (UnsatisfiedLinkError e) {
-                    error = e;
-                }
+        if (given != null && given.exists()) {
+            try {
+                System.load(given.getAbsolutePath());
+                loaded = true;
+                System.err.println(LOG_PREFIX + "Loaded " + given.getAbsolutePath());
+                return;
+            } catch (UnsatisfiedLinkError e) {
+                error = e;
             }
         }
         try {
@@ -81,7 +86,7 @@ public final class NativeLibrary {
             if (error == null) error = e;
         }
         throw new UnsatisfiedLinkError("Failed to load the native library '" + name + "' for " + platform()
-                + ". Looked in: -D" + pathProperty + "=" + (custom != null ? custom : "(not set)")
+                + ". Looked in: the file given, " + (given != null ? given : "(none)")
                 + "; the jar, " + resource() + "; java.library.path=" + System.getProperty("java.library.path")
                 + ". Last error: " + error.getMessage());
     }

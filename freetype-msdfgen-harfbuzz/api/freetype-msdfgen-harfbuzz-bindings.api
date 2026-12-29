@@ -8,6 +8,7 @@ com/crystalgraphics/NativeLoader
   method public,static getLibraryFileName ()Ljava/lang/String;
   method public,static getPlatformIdentifier ()Ljava/lang/String;
   method public,static isLoaded ()Z
+  method public,static useFile (Ljava/io/File;)V
 com/crystalgraphics/NativeReachability
   access public,final
   extends java/lang/Object

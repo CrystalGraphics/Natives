@@ -31,20 +31,17 @@ Windows only so far, and its macOS and Linux code has not been run yet.
 
 Each binding loads its own library the first time it's needed, so there's nothing to set up. A library is looked for:
 
-1. in the folder a system property names,
-2. in the jar, under `natives/<platform>/`, from where it's unpacked into the temp folder,
-3. on `java.library.path`.
+1. in the jar, under `natives/<platform>/`, from where it's unpacked into the temp folder,
+2. on `java.library.path`.
 
-| Library | Folder property |
-|---|---|
-| Text | `-Dfreetype.harfbuzz.native.path=<folder>` |
-| Desktop | `-Dcrystal.desktop.native.path=<folder>` (and `-Dcrystal.desktop=false` turns it off) |
+A jar that doesn't carry a library hands the loader a file first, as `NativeLoader.useFile(downloaded)` does for the
+text library. `-Dcrystal.desktop=false` turns the desktop library off.
 
 A module of your own loads the same way:
 
 ```java
 private static final NativeLibrary LIBRARY =
-        new NativeLibrary("mylibrary", "mylibrary.native.path", MyBindings.class);
+        new NativeLibrary("mylibrary", MyBindings.class);
 
 LIBRARY.ensureLoaded();   // before the first native call
 ```

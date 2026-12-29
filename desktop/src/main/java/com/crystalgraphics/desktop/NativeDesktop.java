@@ -6,7 +6,7 @@ import com.crystalgraphics.natives.NativeLibrary;
 final class NativeDesktop {
 
     private static final NativeLibrary LIBRARY =
-            new NativeLibrary("crystal_desktop", "crystal.desktop.native.path", NativeDesktop.class);
+            new NativeLibrary("crystal_desktop", NativeDesktop.class);
     private static Boolean available;
 
     private NativeDesktop() {

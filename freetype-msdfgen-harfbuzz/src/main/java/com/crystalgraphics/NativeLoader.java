@@ -2,6 +2,8 @@ package com.crystalgraphics;
 
 import com.crystalgraphics.natives.NativeLibrary;
 
+import java.io.File;
+
 /**
  * Loads the FreeType + MSDFgen + HarfBuzz library. Every binding calls it before its first native call.
  *
@@ -9,15 +11,20 @@ import com.crystalgraphics.natives.NativeLibrary;
  * NativeLoader.ensureLoaded();
  * </pre>
  *
- * <p>{@code -Dfreetype.harfbuzz.native.path=<folder>} takes the library from a folder instead of the jar. See
- * {@link NativeLibrary} for the search.</p>
+ * <p>A jar that doesn't carry the library hands it a file first, with {@link #useFile}. See {@link NativeLibrary}
+ * for the search.</p>
  */
 public final class NativeLoader {
 
     private static final NativeLibrary LIBRARY =
-            new NativeLibrary("freetype_msdfgen_harfbuzz_jni", "freetype.harfbuzz.native.path", NativeLoader.class);
+            new NativeLibrary("freetype_msdfgen_harfbuzz_jni", NativeLoader.class);
 
     private NativeLoader() {
+    }
+
+    /** Loads from {@code file} before looking anywhere else; call before the first binding is used. */
+    public static void useFile(File file) {
+        LIBRARY.useFile(file);
     }
 
     /** @throws UnsatisfiedLinkError if the library is nowhere it looks */

@@ -6,7 +6,7 @@ Part of [Natives](../README.md), the native code of CrystalGraphics.
 
 ```java
 private static final NativeLibrary LIBRARY =
-        new NativeLibrary("mylibrary", "mylibrary.native.path", MyBindings.class);
+        new NativeLibrary("mylibrary", MyBindings.class);
 
 LIBRARY.ensureLoaded();   // before the first native call
 ```

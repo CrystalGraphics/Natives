@@ -83,9 +83,8 @@ shape.free();
 
 ## Native Library Loading
 
-One library holds all of it, `freetype_msdfgen_harfbuzz_jni`, loaded the first time it's needed: from
-`-Dfreetype.harfbuzz.native.path=<folder>`, then the jar, then `java.library.path`. See
-[Using a library](../README.md#using-a-library).
+One library holds all of it, `freetype_msdfgen_harfbuzz_jni`, loaded the first time it's needed: from the jar, then
+`java.library.path`, or from a file handed to `NativeLoader.useFile`. See [Using a library](../README.md#using-a-library).
 
 ## Building from Source
 

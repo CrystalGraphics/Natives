@@ -53,7 +53,7 @@ xcrun notarytool submit jni.zip --apple-id "you@example.com" \
 
 To test the x86_64 binary under Rosetta 2 on Apple Silicon:
 ```bash
-arch -x86_64 java -Dfreetype.harfbuzz.native.path=natives/macos-x86_64 -jar test.jar
+arch -x86_64 java -Djava.library.path=natives/macos-x64 -jar test.jar
 ```
 
 ## Known Issues

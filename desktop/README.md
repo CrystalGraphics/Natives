@@ -52,7 +52,6 @@ Drops and drags are `DesktopDrag`, with the window's native handle (`HWND` on Wi
 
 - Call it on the thread that pumps the window's events.
 - `-Dcrystal.desktop=false` turns it off; `isAvailable()` is then `false`.
-- `-Dcrystal.desktop.native.path=<folder>` loads a binary you built from there.
 
 A CrystalGraphics or CrystalGUI program never calls this: `runtime/lwjgl/desktop-host` puts it behind `CgClipboard`
 and `CgDragDrop`, which a UI reaches through `UiClipboard` and drag events.
