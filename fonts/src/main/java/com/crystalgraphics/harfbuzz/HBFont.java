@@ -103,8 +103,7 @@ public final class HBFont {
 
     // ── Colour glyphs ──────────────────────────────────────────────────────────
     //
-    // HarfBuzz is built without locks (HB_NO_MT), so every call below holds one, whatever the font. Painting reads
-    // HarfBuzz's own font functions: a font made from a file or memory, not one wrapped around an FT_Face.
+    // Every call below holds one lock, whatever the font. Painting reads HarfBuzz's own font functions: a font made from a file or memory, not one wrapped around an FT_Face.
 
     private static final Object COLOUR_LOCK = new Object();
 
