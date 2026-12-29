@@ -13,7 +13,9 @@ public class DesktopIconsTest {
     @BeforeClass
     public static void onlyWhereTheSystemAnswers() {
         String os = System.getProperty("os.name");
-        assumeTrue(DesktopIcons.isAvailable() && (os.startsWith("Windows") || os.startsWith("Mac")));
+        assumeTrue(os.startsWith("Windows") || os.startsWith("Mac"));
+        // Skipping here would pass a library that does not load
+        assertTrue(DesktopIcons.isAvailable());
     }
 
     private static int opaque(DesktopIcons.Picture picture) {
