@@ -231,6 +231,47 @@ NATIVE(jbyteArray, icon)(JNIEnv* env, jclass, jbyteArray path, jboolean real, ji
     return desktop::icon(utf8, real, size, picture) ? array(env, picture) : nullptr;
 }
 
+NATIVE(jboolean, dialogSupported)(JNIEnv*, jclass) {
+    return desktop::dialogSupported();
+}
+
+NATIVE(jlong, dialogThread)(JNIEnv*, jclass) {
+    return (jlong) desktop::dialogThread();
+}
+
+// text is the title, the folder, then each filter's name and patterns
+NATIVE(jobjectArray, dialog)(JNIEnv* env, jclass, jlong window, jobjectArray text, jboolean folders, jboolean many) {
+    jsize count = env->GetArrayLength(text);
+    std::vector<std::string> parts;
+    for (jsize i = 0; i < count; i++) {
+        jbyteArray bytes = (jbyteArray) env->GetObjectArrayElement(text, i);
+        std::string part(env->GetArrayLength(bytes), 0);
+        if (!part.empty()) env->GetByteArrayRegion(bytes, 0, (jsize) part.size(), (jbyte*) &part[0]);
+        parts.push_back(part);
+        env->DeleteLocalRef(bytes);
+    }
+    desktop::DialogRequest request;
+    request.title = parts[0];
+    request.folder = parts[1];
+    request.folders = folders;
+    request.many = many;
+    for (size_t i = 2; i + 1 < parts.size(); i += 2) request.filters.push_back(std::make_pair(parts[i], parts[i + 1]));
+
+    std::vector<std::string> picked = desktop::dialog((intptr_t) window, request);
+    jobjectArray out = env->NewObjectArray((jsize) picked.size(), env->FindClass("[B"), nullptr);
+    for (size_t i = 0; out && i < picked.size(); i++) {
+        desktop::Bytes bytes(picked[i].begin(), picked[i].end());
+        jbyteArray each = array(env, bytes);
+        env->SetObjectArrayElement(out, (jsize) i, each);
+        env->DeleteLocalRef(each);
+    }
+    return out;
+}
+
+NATIVE(jboolean, answerDialog)(JNIEnv*, jclass, jlong thread, jboolean accept) {
+    return desktop::answerDialog((unsigned long) thread, accept);
+}
+
 NATIVE(jlong, testWindow)(JNIEnv*, jclass) {
     return (jlong) desktop::testWindow();
 }

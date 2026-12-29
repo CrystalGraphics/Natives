@@ -73,6 +73,16 @@ final class NativeDesktop {
 
     static native boolean testPointer(long window, int x, int y, int button);
 
+    static native boolean dialogSupported();
+
+    /** The calling thread, for {@link #answerDialog}. */
+    static native long dialogThread();
+
+    /** Blocks until answered. {@code text} is the title, the folder, then each filter's name and patterns. */
+    static native byte[][] dialog(long window, byte[][] text, boolean folders, boolean many);
+
+    static native boolean answerDialog(long thread, boolean accept);
+
     /** A hidden window of the calling thread's, for tests. */
     static native long testWindow();
 

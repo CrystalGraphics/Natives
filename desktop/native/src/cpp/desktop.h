@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace desktop {
@@ -46,6 +47,21 @@ int drag(const std::vector<Form>& forms, int allowed, void (*tick)(void*), void*
 
 /** The picture the system shows for a file, as width and height ints then RGBA rows; real reads the file itself. */
 bool icon(const std::string& path, bool real, int size, Bytes& out);
+
+/** The system's own open dialog. Names, patterns and paths are UTF-8; patterns are {@code *.png;*.jpg}. */
+struct DialogRequest {
+    std::string title, folder;
+    std::vector<std::pair<std::string, std::string> > filters;
+    bool folders, many;
+};
+
+bool dialogSupported();
+/** Shows it over {@code window} and returns once answered, on a thread that has done nothing else; empty if cancelled. */
+std::vector<std::string> dialog(intptr_t window, const DialogRequest& request);
+/** The calling thread, for {@code answerDialog}. */
+unsigned long dialogThread();
+/** Answers the dialog showing on {@code thread}: false cancels it. False while there is none. */
+bool answerDialog(unsigned long thread, bool accept);
 
 // For tests: a hidden window, and what a drag from another program would do to it.
 intptr_t testWindow();
