@@ -82,6 +82,16 @@ yet, so its binaries ship in the jar.
 
 ## Licence
 
-MIT. The libraries compiled in keep their own: FreeType (FTL or GPL-2.0), HarfBuzz ("Old MIT"), MSDFgen (MIT), OTS
-(BSD-3-Clause), woff2 and Brotli (MIT), and zlib (the zlib licence). `desktop` follows Chromium (BSD-3-Clause) in the
-formats it offers. An application that ships these libraries ships their notices with them.
+This repository is MIT. What is compiled into the libraries keeps its own licence:
+
+- **FreeType**: FTL or GPL-2.0
+- **HarfBuzz**: "Old MIT"
+- **MSDFgen**: MIT
+- **OTS**: BSD-3-Clause
+- **woff2**: MIT
+- **Brotli**: MIT
+- **zlib**: the zlib licence
+
+`desktop` follows **Chromium** (BSD-3-Clause) in the formats it offers.
+
+An application that ships these libraries ships their notices with them.

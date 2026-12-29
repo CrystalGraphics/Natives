@@ -128,7 +128,15 @@ and troubleshooting.
 
 ## License
 
-MIT License. FreeType is FTL/GPL2. HarfBuzz is MIT. MSDFgen is MIT. OTS is BSD-3-Clause; woff2 and Brotli are MIT; zlib is under its own licence.
+This module is MIT. What is compiled into the library keeps its own licence:
+
+- **FreeType**: FTL or GPL-2.0
+- **HarfBuzz**: "Old MIT"
+- **MSDFgen**: MIT
+- **OTS**: BSD-3-Clause
+- **woff2**: MIT
+- **Brotli**: MIT
+- **zlib**: the zlib licence
 
 Two upstream files are replaced at build time, from `native/freetype-msdfgen-harfbuzz-jni/overrides/`:
 FreeType's `src/base/ftsystem.c` (a Windows file stream) and msdfgen's `ext/import-font.cpp`
