@@ -53,6 +53,9 @@ tasks.jar {
 }
 
 tasks.test {
+    // A native crash takes the worker with it: on CI, the last test started is the one that died
+    if (System.getenv("CI") != null) testLogging.events("started")
+
     // Set java.library.path to include both the platform-specific directory and the
     // parent natives/ directory so that Strategy 3 (System.loadLibrary) can find the DLL
     // as a fallback when Strategy 2 (classpath extraction) is unavailable.
