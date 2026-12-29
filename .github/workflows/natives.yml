@@ -31,5 +31,5 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: natives }
       # The X11 clipboard needs a display
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}./gradlew test
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}./gradlew test --continue
         shell: bash

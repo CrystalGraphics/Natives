@@ -113,13 +113,38 @@ void add(std::vector<std::string>& formats, const std::string& name) {
     if (!has(formats, name)) formats.push_back(name);
 }
 
-/** The pasteboard type a MIME name is kept under; any other name is its own. */
+// A pasteboard item takes only a uniform type identifier, which has no slash: any other name is kept as hex under ours
+const std::string OWN = "com.crystalgraphics.mime.";
+
+std::string own(const std::string& format) {
+    const char* const digits = "0123456789abcdef";
+    std::string out = OWN;
+    for (size_t i = 0; i < format.size(); i++) {
+        out += digits[(unsigned char) format[i] >> 4];
+        out += digits[format[i] & 15];
+    }
+    return out;
+}
+
+/** The name own() hid, or "" for a type that isn't one of ours. */
+std::string named_by(const std::string& kept) {
+    if (kept.compare(0, OWN.size(), OWN) != 0) return "";
+    std::string out;
+    for (size_t at = OWN.size(); at + 1 < kept.size(); at += 2) {
+        int high = kept[at] <= '9' ? kept[at] - '0' : kept[at] - 'a' + 10;
+        int low = kept[at + 1] <= '9' ? kept[at + 1] - '0' : kept[at + 1] - 'a' + 10;
+        out += (char) (high * 16 + low);
+    }
+    return out;
+}
+
+/** The pasteboard type a MIME name is kept under. */
 std::string type(const std::string& format) {
     if (format == "text/plain") return TEXT_TYPE;
     if (format == "text/html") return HTML_TYPE;
     if (format == "image/png") return PNG_TYPE;
     if (format == "image/svg+xml") return SVG_TYPE;
-    return format;
+    return own(format);
 }
 
 bool dataOf(const char* kept, Bytes& out) {
@@ -178,6 +203,8 @@ std::vector<std::string> formats() {
         else if (kept == PNG_TYPE || kept == TIFF_TYPE) add(out, "image/png");
         else if (kept == SVG_TYPE) add(out, "image/svg+xml");
         else if (kept == FILE_TYPE) add(out, "text/uri-list");
+        else if (!named_by(kept).empty()) add(out, named_by(kept));
+        // Another program's, declared by its MIME name
         else if (kept.find('/') != std::string::npos) add(out, kept);
     }
     return out;
@@ -187,7 +214,7 @@ bool read(const std::string& format, Bytes& out) {
     Pool pool;
     if (format == "text/uri-list") return readFiles(out);
     if (format == "image/png") return readPng(out);
-    if (!dataOf(type(format).c_str(), out)) return false;
+    if (!dataOf(type(format).c_str(), out) && !dataOf(format.c_str(), out)) return false;
     size_t charset = strlen(CHARSET);
     if (format == "text/html" && out.size() >= charset && memcmp(out.data(), CHARSET, charset) == 0) {
         out.erase(out.begin(), out.begin() + charset);
@@ -226,8 +253,6 @@ bool write(const std::vector<Form>& forms) {
             }
             continue;
         }
-        // The pixels have no type here: a PNG is written beside them
-        if (form.format == "image/x-cg-bitmap") continue;
         Bytes marked;
         const Bytes* bytes = &form.data;
         if (form.format == "text/html") {

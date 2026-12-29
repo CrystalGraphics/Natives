@@ -405,8 +405,6 @@ bool write(const std::vector<Form>& forms) {
         for (size_t i = 0; i < forms.size(); i++) cut |= forms[i].format == "application/x-cg-cut";
         for (size_t i = 0; i < forms.size(); i++) {
             const Form& form = forms[i];
-            // The pixels have no name here: a PNG is written beside them
-            if (form.format == "image/x-cg-bitmap") continue;
             b->offer(form.format, form.data);
             if (form.format == "text/plain") {
                 b->offer("UTF8_STRING", form.data);
