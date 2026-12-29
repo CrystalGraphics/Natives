@@ -1,5 +1,7 @@
 # FreeType + MSDFgen + HarfBuzz Java Bindings
 
+Part of [Natives](../README.md), the native code of CrystalGraphics.
+
 JNI bindings for [FreeType](https://freetype.org/), [MSDFgen](https://github.com/Chlumsky/msdfgen), and [HarfBuzz](https://harfbuzz.github.io/) — designed for LWJGL 2.9.3 and Java 8 compatibility.
 
 This is a unified native bindings library that provides:
@@ -10,13 +12,7 @@ This is a unified native bindings library that provides:
 
 ## Supported Platforms
 
-| Platform | Architecture            | FreeType+HarfBuzz | MSDFgen |
-|----------|-------------------------|-------------------|---------|
-| Windows  | x86_64                  | ✅                 | ✅       |
-| Windows  | x86                     | ✅                 | ✅       |
-| Linux    | x86_64                  | ✅                 | ✅       |
-| macOS    | x86_64                  | ✅                 | ✅       |
-| macOS    | aarch64 (Apple Silicon) | ✅                 | ✅       |
+Windows x64, Linux x64 and aarch64, macOS x64 and aarch64.
 
 ## Quick Start — FreeType + HarfBuzz
 
@@ -87,19 +83,14 @@ shape.free();
 
 ## Native Library Loading
 
-### FreeType + HarfBuzz
-1. `-Dfreetype.harfbuzz.native.path=/path/to/dir`
-2. Classpath: `/natives/{platform}/libfreetype_harfbuzz_jni.{so,dylib,dll}`
-3. System `java.library.path`
-
-### MSDFgen
-1. `-Dmsdfgen.library.path=/path/to/lib`
-2. Classpath extraction (extracts from JAR to temp directory)
-3. System `java.library.path`
+One library holds all of it, `freetype_msdfgen_harfbuzz_jni`, loaded the first time it's needed: from
+`-Dfreetype.harfbuzz.native.path=<folder>`, then the jar, then `java.library.path`. See
+[Using a library](../README.md#using-a-library).
 
 ## Building from Source
 
-See [docs/BUILD_NATIVES.md](docs/BUILD_NATIVES.md) for FreeType+HarfBuzz and [docs/MSDFGEN_BUILD_NATIVES.md](docs/MSDFGEN_BUILD_NATIVES.md) for MSDFgen.
+[Building](../README.md#building) covers every module; [`AGENTS.md`](AGENTS.md) has this one's pinned sources, targets
+and troubleshooting.
 
 ## API Reference
 
@@ -112,8 +103,6 @@ See [docs/BUILD_NATIVES.md](docs/BUILD_NATIVES.md) for FreeType+HarfBuzz and [do
 ### MSDFgen
 - [MSDFgen FreeType Integration](docs/MSDFGEN_FREETYPE_INTEGRATION.md)
 - [MSDFgen Integration Guide](docs/MSDFGEN_INTEGRATION_GUIDE.md)
-- [MSDFgen Build Natives](docs/MSDFGEN_BUILD_NATIVES.md)
-- [MSDFgen macOS Compatibility](docs/MSDFGEN_MACOS_COMPATIBILITY.md)
 
 ### MSDFgen API Design
 - `MSDFShape` / `MSDFContour` / `MSDFSegment` - vector shape construction (mirrors msdfgen C++ API)

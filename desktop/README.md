@@ -1,5 +1,7 @@
 # desktop
 
+Part of [Natives](../README.md), the native code of CrystalGraphics.
+
 **The operating system's clipboard and drag-and-drop, for a Java program that already has a window.** A small C++
 library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
 
@@ -67,4 +69,4 @@ no SDK or headers are needed to compile them. The binaries are committed under `
 
 ## Licence
 
-MIT, as the rest of this repository.
+MIT, as [the rest of this repository](../README.md#licence).
