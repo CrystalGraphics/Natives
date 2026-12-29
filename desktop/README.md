@@ -10,8 +10,7 @@ by its MIME type.
 
 ## Who made it
 
-Written by [bigguy345](https://github.com/bigguy345) for **CrystalGraphics**, the rendering engine under CrystalGUI,
-and used by both inside Minecraft and in ordinary applications.
+Written and maintained by the CG team.
 
 Which formats it offers on each system, and how a drag behaves, follow **Chromium** (BSD-3-Clause):
 `ui/base/clipboard/clipboard_win.cc`, `clipboard_util_win.cc`, `clipboard_mac.mm` and
