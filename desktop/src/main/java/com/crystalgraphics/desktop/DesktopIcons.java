@@ -22,39 +22,63 @@ import java.util.Arrays;
  *
  * <ul>
  *   <li>{@code size} is the pixels wanted. The system has its own few sizes, so scale what comes back.</li>
- *   <li>A type the system knows nothing of answers its blank page, not null.</li>
+ *   <li>A type the system knows nothing of answers its blank page, or null on Linux.</li>
  *   <li>It can take milliseconds, and longer on a network drive: call it off the frame thread.</li>
- *   <li>Null where {@link #isAvailable()} is false, or the system has no answer. Windows only so far.</li>
+ *   <li>Null where {@link #isAvailable()} is false, or the system has no answer. Windows and Linux so far.</li>
+ *   <li>Linux draws from the desktop's icon theme, needs no native library, and has no per-file pictures.</li>
  * </ul>
  */
 public final class DesktopIcons {
 
-    /** A picture: RGBA rows from the top, alpha not premultiplied. */
+    /**
+     * A picture: RGBA rows from the top, alpha not premultiplied; or, from a Linux theme drawn in SVG, the file's
+     * bytes in {@link #svg} and no pixels.
+     */
     public static final class Picture {
         public final int width;
         public final int height;
         public final byte[] rgba;
+        public final byte[] svg;
 
         public Picture(int width, int height, byte[] rgba) {
+            this(width, height, rgba, null);
+        }
+
+        private Picture(int width, int height, byte[] rgba, byte[] svg) {
             this.width = width;
             this.height = height;
             this.rgba = rgba;
+            this.svg = svg;
+        }
+
+        static Picture svg(int size, byte[] svg) {
+            return new Picture(size, size, null, svg);
         }
     }
+
+    private static final boolean LINUX = System.getProperty("os.name").startsWith("Linux");
+    private static LinuxIcons linux;
 
     private DesktopIcons() {
     }
 
     public static boolean isAvailable() {
-        return NativeDesktop.available();
+        return LINUX || NativeDesktop.available();
+    }
+
+    private static synchronized LinuxIcons linux() {
+        if (linux == null) linux = LinuxIcons.ofThisDesktop();
+        return linux;
     }
 
     /** @param extension without its dot, {@code ""} for a file with none */
     public static Picture forExtension(String extension, int size) {
+        if (LINUX) return linux().picture(extension, size);
         return picture(extension.isEmpty() ? "file" : "file." + extension, false, size);
     }
 
     public static Picture forFile(String path, int size) {
+        if (LINUX) return forExtension(path.substring(path.lastIndexOf('.') + 1), size);
         return picture(path, true, size);
     }
 
