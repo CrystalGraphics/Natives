@@ -1,5 +1,5 @@
 // Where no file icons come from this library.
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include "desktop.h"
 
 namespace desktop {

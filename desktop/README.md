@@ -28,7 +28,7 @@ Which formats it offers on each system, and how a drag behaves, follow **Chromiu
 | A picture's raw pixels, for programs that take no PNG | ✅ | no (PNG only) | no (PNG only) |
 | Drops from other programs | ✅ | no | no |
 | Dragging out to other programs | ✅ | no | no |
-| File type and program icons | ✅ | no | types only, from the icon theme |
+| File type and program icons | ✅ | ✅ | types only, from the icon theme |
 
 - **✅ means its tests pass there.** *Built, never run* means the binary compiles and ships, and nobody has run it on
   that system.

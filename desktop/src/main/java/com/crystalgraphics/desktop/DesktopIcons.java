@@ -24,7 +24,7 @@ import java.util.Arrays;
  *   <li>{@code size} is the pixels wanted. The system has its own few sizes, so scale what comes back.</li>
  *   <li>A type the system knows nothing of answers its blank page, or null on Linux.</li>
  *   <li>It can take milliseconds, and longer on a network drive: call it off the frame thread.</li>
- *   <li>Null where {@link #isAvailable()} is false, or the system has no answer. Windows and Linux so far.</li>
+ *   <li>Null where {@link #isAvailable()} is false, or the system has no answer. Windows, macOS and Linux.</li>
  *   <li>Linux draws from the desktop's icon theme, needs no native library, and has no per-file pictures.</li>
  * </ul>
  */

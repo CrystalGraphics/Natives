@@ -12,7 +12,8 @@ public class DesktopIconsTest {
 
     @BeforeClass
     public static void onlyWhereTheSystemAnswers() {
-        assumeTrue(DesktopIcons.isAvailable() && System.getProperty("os.name").startsWith("Windows"));
+        String os = System.getProperty("os.name");
+        assumeTrue(DesktopIcons.isAvailable() && (os.startsWith("Windows") || os.startsWith("Mac")));
     }
 
     private static int opaque(DesktopIcons.Picture picture) {
@@ -31,9 +32,11 @@ public class DesktopIconsTest {
 
     @Test
     public void aProgramHasItsOwn() {
-        String explorer = System.getenv("SystemRoot") + "\\explorer.exe";
-        DesktopIcons.Picture own = DesktopIcons.forFile(explorer, 32);
+        boolean windows = System.getProperty("os.name").startsWith("Windows");
+        String program = windows ? System.getenv("SystemRoot") + "\\explorer.exe"
+                : "/System/Library/CoreServices/Finder.app";
+        DesktopIcons.Picture own = DesktopIcons.forFile(program, 32);
         assertTrue(opaque(own) > 0);
-        assertFalse(Arrays.equals(own.rgba, DesktopIcons.forExtension("exe", 32).rgba));
+        assertFalse(Arrays.equals(own.rgba, DesktopIcons.forExtension(windows ? "exe" : "app", 32).rgba));
     }
 }
