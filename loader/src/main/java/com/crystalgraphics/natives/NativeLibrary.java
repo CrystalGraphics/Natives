@@ -74,7 +74,8 @@ public final class NativeLibrary {
             loaded = true;
             return;
         } catch (UnsatisfiedLinkError | IOException e) {
-            error = e;
+            // Why a file that was handed over failed says more than the jar not having one
+            if (error == null) error = e;
         }
         try {
             System.loadLibrary(name);
