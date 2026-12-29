@@ -11,7 +11,7 @@ is also a plain Java library that runs on Java 8 and up, inside Minecraft or any
 | Module | What it does | Native library |
 |---|---|---|
 | [`fonts/`](fonts/README.md) | Loads fonts (FreeType), shapes text (HarfBuzz), generates distance-field glyphs (MSDFgen), and checks fonts from strangers before FreeType sees them (OTS, with WOFF and WOFF2) | `freetype_msdfgen_harfbuzz_jni` |
-| [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), and drags to and from other programs | `crystal_desktop` |
+| [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), drags to and from other programs, and the system's file icons | `crystal_desktop` |
 | [`loader/`](loader/README.md) | Java only: finds a native library, unpacks it and loads it once | none |
 
 The Gradle project of the fonts module is `:freetype-msdfgen-harfbuzz-bindings`, the name its artifact is known by.

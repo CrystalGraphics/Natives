@@ -46,6 +46,8 @@ final class NativeDesktop {
 
     static native int drag(String[] formats, byte[][] data, int allowed, Runnable during);
 
+    static native byte[] icon(byte[] path, boolean real, int size);
+
     /** A hidden window of the calling thread's, for tests. */
     static native long testWindow();
 

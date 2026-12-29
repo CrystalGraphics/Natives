@@ -2,7 +2,7 @@
 
 Part of [Natives](../README.md), the native code of CrystalGraphics.
 
-**The operating system's clipboard and drag-and-drop, for a Java program that already has a window.** A small C++
+**The operating system's clipboard, drag-and-drop and file icons, for a Java program that already has a window.** A small C++
 library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
 
 Window toolkits give Java very little here: GLFW copies plain text only and takes dropped files, LWJGL 2 takes
@@ -28,6 +28,7 @@ Which formats it offers on each system, and how a drag behaves, follow **Chromiu
 | A picture's raw pixels, for programs that take no PNG | ✅ | no (PNG only) | no (PNG only) |
 | Drops from other programs | ✅ | no | no |
 | Dragging out to other programs | ✅ | no | no |
+| File type and program icons | ✅ | no | no |
 
 - **✅ means its tests pass there.** *Built, never run* means the binary compiles and ships, and nobody has run it on
   that system.

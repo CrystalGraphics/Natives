@@ -44,6 +44,9 @@ void unwatch(intptr_t window);
 /** Drags the forms out from the calling thread, which it holds until the button is let go. */
 int drag(const std::vector<Form>& forms, int allowed, void (*tick)(void*), void* context);
 
+/** The picture the system shows for a file, as width and height ints then RGBA rows; real reads the file itself. */
+bool icon(const std::string& path, bool real, int size, Bytes& out);
+
 // For tests: a hidden window, and what a drag from another program would do to it.
 intptr_t testWindow();
 int testDrop(intptr_t window, const std::vector<Form>& forms, int x, int y, int allowed);

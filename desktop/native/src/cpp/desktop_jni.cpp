@@ -167,6 +167,13 @@ NATIVE(jint, drag)(JNIEnv* env, jclass, jobjectArray formats, jobjectArray data,
     return desktop::drag(forms(env, formats, data), allowed, during ? tick : nullptr, &each);
 }
 
+NATIVE(jbyteArray, icon)(JNIEnv* env, jclass, jbyteArray path, jboolean real, jint size) {
+    std::string utf8(env->GetArrayLength(path), 0);
+    if (!utf8.empty()) env->GetByteArrayRegion(path, 0, (jsize) utf8.size(), (jbyte*) &utf8[0]);
+    desktop::Bytes picture;
+    return desktop::icon(utf8, real, size, picture) ? array(env, picture) : nullptr;
+}
+
 NATIVE(jlong, testWindow)(JNIEnv*, jclass) {
     return (jlong) desktop::testWindow();
 }
