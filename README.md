@@ -12,6 +12,7 @@ is also a plain Java library that runs on Java 8 and up, inside Minecraft or any
 |---|---|---|
 | [`fonts/`](fonts/README.md) | Loads fonts (FreeType), shapes text (HarfBuzz), generates distance-field glyphs (MSDFgen), and checks fonts from strangers before FreeType sees them (OTS, with WOFF and WOFF2) | `freetype_msdfgen_harfbuzz_jni` |
 | [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), drags to and from other programs, and the system's file icons | `crystal_desktop` |
+| [`media/`](media/README.md) | Decodes AVIF pictures, still and animated (dav1d, libavif, libyuv) | `crystal_dav1d`, `crystal_avif` |
 | [`loader/`](loader/README.md) | Java only: finds a native library, unpacks it and loads it once | none |
 
 The Gradle project of the fonts module is `:freetype-msdfgen-harfbuzz-bindings`, the name its artifact is known by.
@@ -88,6 +89,8 @@ This repository is MIT. What is compiled into the libraries keeps its own licenc
 - **woff2**: MIT
 - **Brotli**: MIT
 - **zlib**: the zlib licence
+- **dav1d**, **libavif**: BSD-2-Clause
+- **libyuv**: BSD-3-Clause
 
 `desktop` follows **Chromium** (BSD-3-Clause) in the formats it offers.
 

@@ -1,7 +1,7 @@
 # dav1d's configuration
 
 What `meson` writes for each platform, checked in so a build needs neither it nor `ninja`. **Regenerate all of it
-when the `dav1d` version in `avif/gradle.properties` changes**, and update the file lists there to match.
+when the `dav1d` version in `media/gradle.properties` changes**, and update the file lists there to match.
 
 For each platform, with a cross file naming Zig as the compiler (and `nasm`, on x64):
 

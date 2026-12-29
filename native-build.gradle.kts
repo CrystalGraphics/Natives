@@ -12,6 +12,14 @@
 //
 //   nativeBuild.lib.x.includes=module:native/config/{platform}, src
 //   nativeBuild.lib.x.files.x64=src/x86/cpu.c, src/x86/mc.asm
+//
+// A module builds one shared library, `nativeBuild.libraryName` of all its libraries. One that ships several
+// names them instead, each after the ones it needs; an application loads them in that order.
+//
+//   nativeBuild.shared=crystal_dav1d, crystal_avif
+//   nativeBuild.shared.crystal_dav1d.libraries=dav1d
+//   nativeBuild.shared.crystal_avif.libraries=avif, jni
+//   nativeBuild.shared.crystal_avif.needs=crystal_dav1d
 // =============================================================================
 @file:Suppress("DEPRECATION")
 import java.net.URL
@@ -120,6 +128,16 @@ fun parseLibConfig(name: String): NativeLibConfig {
         jniHeaders = prop("jniHeaders")?.toBoolean() ?: false
     )
 }
+
+/** One output file: the libraries linked into it, and the outputs it links against. */
+data class SharedLib(val name: String, val libraries: List<String>, val needs: List<String>)
+
+fun commaList(key: String): List<String> =
+    (findProperty(key) as? String)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+
+val sharedLibs: List<SharedLib> = commaList("nativeBuild.shared").map {
+    SharedLib(it, commaList("nativeBuild.shared.$it.libraries"), commaList("nativeBuild.shared.$it.needs"))
+}.ifEmpty { listOf(SharedLib(libraryName, libraryNames, emptyList())) }
 
 // Parse all libraries at configuration time
 val libConfigs: List<NativeLibConfig> = libraryNames.map { parseLibConfig(it) }
@@ -596,13 +614,19 @@ tasks.register("downloadNativeDeps") {
                     val gitExe = resolveGitExe()
                     val url = lib.sourceUrl
                     val tag = lib.sourceTag
-                    val cloneCmd = mutableListOf(gitExe, "clone", "--depth", "1")
-                    if (tag.isNotBlank()) { cloneCmd.add("--branch"); cloneCmd.add(tag) }
-                    cloneCmd.add(url)
-                    cloneCmd.add(srcRoot.absolutePath)
-
                     logger.lifecycle("Cloning ${lib.name} from $url" + if (tag.isNotBlank()) " @ $tag" else "" + " ...")
-                    runCommand(cloneCmd, logger = logger, timeoutSeconds = 120)
+                    if (tag.length == 40 && tag.all { it in "0123456789abcdef" }) {
+                        // A commit, for a project that tags no releases: clone takes only names
+                        runCommand(listOf(gitExe, "init", srcRoot.absolutePath), logger = logger)
+                        runCommand(listOf(gitExe, "fetch", "--depth", "1", url, tag), srcRoot, logger, 300)
+                        runCommand(listOf(gitExe, "checkout", "--detach", "FETCH_HEAD"), srcRoot, logger)
+                    } else {
+                        val cloneCmd = mutableListOf(gitExe, "clone", "--depth", "1")
+                        if (tag.isNotBlank()) { cloneCmd.add("--branch"); cloneCmd.add(tag) }
+                        cloneCmd.add(url)
+                        cloneCmd.add(srcRoot.absolutePath)
+                        runCommand(cloneCmd, logger = logger, timeoutSeconds = 120)
+                    }
 
                     if (!srcRoot.exists() || srcRoot.listFiles()?.isEmpty() != false) {
                         throw GradleException("${lib.name} git clone failed — $srcRoot is empty")
@@ -675,12 +699,11 @@ tasks.register("buildNatives") {
 
             val ext = libExt(zigTarget)
             val pfx = if (zigTarget.contains("windows")) "" else "lib"
-            val outputFile = File(outDir, "$pfx$libraryName.$ext")
 
             val tgtObjDir = File(objDir, zigTarget)
             tgtObjDir.mkdirs()
 
-            val allObjects = mutableListOf<File>()
+            val objectsOf = mutableMapOf<String, List<File>>()
 
             for ((libIdx, lib) in libConfigs.withIndex()) {
                 val files = collectSourceFiles(lib, sourceRoots[lib.name]!!, platformDir)
@@ -737,23 +760,44 @@ tasks.register("buildNatives") {
                     java.util.concurrent.Callable { runCommand(cmd, logger = logger); obj }
                 }
                 val objects = pool.invokeAll(compiles).map { it.get() }
-                allObjects.addAll(objects)
+                objectsOf[lib.name] = objects
                 logger.lifecycle("    ${objects.size} files")
             }
 
-            // Link all objects into shared library
-            logger.lifecycle("  [link] Linking ${allObjects.size} objects ...")
-            val linkCmd = mutableListOf(
-                zigExe.absolutePath, "c++", "-shared",
-                "-target", zigTarget, cDebugLevel, "-fno-sanitize=undefined",
-                "-o", outputFile.absolutePath
-            )
-            for (obj in allObjects) linkCmd.add(obj.absolutePath)
             val system = listOf("windows", "macos", "linux").first { zigTarget.contains(it) }
-            linkCmd.addAll((findProperty("nativeBuild.link.$system") as? String)?.split(",")?.map { it.trim() } ?: emptyList())
-            runCommand(linkCmd, logger = logger)
-
-            logger.lifecycle("${project.relativePath(nativesOutputDir)}\\${zigTarget}\\ => ${outputFile.name} (${outputFile.length() / 1024} KB)")
+            val linked = mutableMapOf<String, File>()
+            for (shared in sharedLibs) {
+                val outputFile = File(outDir, "$pfx${shared.name}.$ext")
+                val objects = shared.libraries.flatMap {
+                    objectsOf[it] ?: throw GradleException("${shared.name} names no built library: $it")
+                }
+                logger.lifecycle("  [link] ${outputFile.name}: ${objects.size} objects ...")
+                val linkCmd = mutableListOf(
+                    zigExe.absolutePath, "c++", "-shared",
+                    "-target", zigTarget, cDebugLevel, "-fno-sanitize=undefined",
+                    "-o", outputFile.absolutePath
+                )
+                objects.forEach { linkCmd.add(it.absolutePath) }
+                // The name a library that needs this one records, and the loader matches once it is loaded
+                if (sharedLibs.size > 1) {
+                    // Named, or the linker names it after the first object
+                    if (system == "windows") linkCmd.add("-Wl,--out-implib=${File(outDir, "${shared.name}.lib").absolutePath}")
+                    if (system == "linux") linkCmd.add("-Wl,-soname,${outputFile.name}")
+                    if (system == "macos") linkCmd.addAll(listOf("-install_name", "@rpath/${outputFile.name}"))
+                }
+                for (need in shared.needs) {
+                    val on = linked[need] ?: throw GradleException("${shared.name} needs $need, which must be named before it")
+                    // Windows links the import library beside the DLL
+                    linkCmd.add(if (system == "windows") File(outDir, "$need.lib").absolutePath else on.absolutePath)
+                }
+                linkCmd.addAll(commaList("nativeBuild.link.$system"))
+                // Space-separated, for the options a comma is part of
+                (findProperty("nativeBuild.linkFlags.$system") as? String)?.split(" ")?.filter { it.isNotEmpty() }
+                    ?.let { linkCmd.addAll(it) }
+                runCommand(linkCmd, logger = logger)
+                linked[shared.name] = outputFile
+                logger.lifecycle("${project.relativePath(outDir)} => ${outputFile.name} (${outputFile.length() / 1024} KB)")
+            }
         }
 
         pool.shutdown()
