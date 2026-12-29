@@ -66,14 +66,15 @@ public final class AvifDecoder implements AutoCloseable {
      *
      * @param file      the whole file, which is copied
      * @param threads   how many this picture decodes on, at least 1
-     * @param maxPixels the most pixels a frame may have; a bigger file fails here
+     * @param maxPixels the most pixels a frame may have; a bigger file fails here. Never over {@code 16384 * 16384}
      * @param maxFrames the most frames it may have
      */
     public static AvifDecoder open(byte[] file, int threads, int maxPixels, int maxFrames) throws IOException {
         if (file == null) throw new NullPointerException("file");
         load();
         int count = Math.max(1, threads);
-        long handle = nOpen(file, count, maxPixels, maxFrames);
+        // libavif refuses a limit above its own default rather than clamping it
+        long handle = nOpen(file, count, Math.min(maxPixels, 16384 * 16384), maxFrames);
         return new AvifDecoder(handle, count);
     }
 
