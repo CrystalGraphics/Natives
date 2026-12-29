@@ -1,22 +1,87 @@
 # Natives
 
-The native libraries CrystalGraphics loads, built from one place for Windows x64, Linux x64 and aarch64, and macOS x64
-and aarch64.
+**The native code of CrystalGraphics**, and the Java that binds it: text shaping and glyph generation, and the
+operating system's clipboard and drag-and-drop. One build compiles all of it, for five platforms, from any one machine.
 
-| Module | Library |
+Written and maintained by the CG team. CrystalGraphics takes this repository as its `natives` submodule; each module
+is also a plain Java library that runs on Java 8 and up, inside Minecraft or anywhere else.
+
+## Modules
+
+| Module | What it does | Native library |
+|---|---|---|
+| [`freetype-msdfgen-harfbuzz/`](freetype-msdfgen-harfbuzz/README.md) | Loads fonts (FreeType), shapes text (HarfBuzz), generates distance-field glyphs (MSDFgen), and checks fonts from strangers before FreeType sees them (OTS, with WOFF and WOFF2) | `freetype_msdfgen_harfbuzz_jni` |
+| [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), and drags to and from other programs | `crystal_desktop` |
+| `loader/` | Java only: finds a native library, unpacks it and loads it once | none |
+
+The Gradle project of the text module is `:freetype-msdfgen-harfbuzz-bindings`, the name its artifact is known by.
+
+## Platforms
+
+| | x64 | aarch64 |
+|---|---|---|
+| Windows | ✅ | |
+| Linux (glibc) | ✅ | ✅ |
+| macOS | ✅ | ✅ |
+
+All of these are built. What each library does on each system is in its module's README: parts of `desktop` are
+Windows only so far, and its macOS and Linux code has not been run yet.
+
+## Using a library
+
+Each binding loads its own library the first time it's needed, so there's nothing to set up. A library is looked for:
+
+1. in the folder a system property names,
+2. in the jar, under `natives/<platform>/`, from where it's unpacked into the temp folder,
+3. on `java.library.path`.
+
+| Library | Folder property |
 |---|---|
-| `loader/` | Java only: finds a library, unpacks it and loads it once (`NativeLibrary`) |
-| `freetype-msdfgen-harfbuzz/` | FreeType, MSDFgen, HarfBuzz and the OpenType sanitiser, for text |
-| `desktop/` | The system clipboard by format (`DesktopClipboard`: Windows, macOS, X11), and drags in and out (`DesktopDrag`: Windows) |
+| Text | `-Dfreetype.harfbuzz.native.path=<folder>` |
+| Desktop | `-Dcrystal.desktop.native.path=<folder>` (and `-Dcrystal.desktop=false` turns it off) |
 
-```bash
-./gradlew build                                                      # every module's tests, on this system
-./gradlew :freetype-msdfgen-harfbuzz-bindings:buildNatives           # that library, for all five platforms
-./gradlew :freetype-msdfgen-harfbuzz-bindings:buildNatives -PnativeBuild.targets=x86_64-windows
+A module of your own loads the same way:
+
+```java
+private static final NativeLibrary LIBRARY =
+        new NativeLibrary("mylibrary", "mylibrary.native.path", MyBindings.class);
+
+LIBRARY.ensureLoaded();   // before the first native call
 ```
 
-`native-build.gradle.kts` compiles with Zig, which it downloads into `build/zig`. A module lists its sources in its own
-`gradle.properties`.
+## Building
 
-Each module is its own library file with its own release, tagged `<module>-v<version>`. `v1.0.0` is the text library's,
-from before there were modules.
+You need a JDK 17 or newer to run Gradle. You don't need a C or C++ toolchain: the build downloads Zig into
+`build/zig` and cross-compiles with it, and fetches each library's sources at a pinned version.
+
+```bash
+./gradlew build            # every module, and its tests on this system
+./gradlew buildNatives     # every native library, for all five platforms
+
+# one library, one platform
+./gradlew :desktop:buildNatives -PnativeBuild.targets=x86_64-windows
+```
+
+The targets are `x86_64-windows`, `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-macos` and `aarch64-macos`.
+
+- The built binaries are committed under each module's `src/main/resources/natives/`, so **building Java needs no
+  native build**. Commit the binaries with the source change that made them.
+- What a library is compiled from is listed in its module's `gradle.properties`; `native-build.gradle.kts` is the one
+  build they share.
+- A push runs [the workflow](.github/workflows/natives.yml): it builds every library, then loads and tests them on
+  Windows, Linux and macOS, on both processor types where there are two.
+
+## Releases
+
+Each library is released on its own, tagged `<module>-v<version>`, so a change to one never makes players download the
+other again. `v1.0.0` is the text library's, from before there were modules.
+
+CrystalGraphics' jar doesn't carry the text library: a client downloads the one for its platform from the release, and
+checks its digest. **A release is never edited**; a rebuilt library is a new release. The desktop library has no release
+yet, so its binaries ship in the jar.
+
+## Licence
+
+MIT. The libraries compiled in keep their own: FreeType (FTL or GPL-2.0), HarfBuzz ("Old MIT"), MSDFgen (MIT), OTS
+(BSD-3-Clause), woff2 and Brotli (MIT), and zlib (the zlib licence). `desktop` follows Chromium (BSD-3-Clause) in the
+formats it offers. An application that ships these libraries ships their notices with them.
