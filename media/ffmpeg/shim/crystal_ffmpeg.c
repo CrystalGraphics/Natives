@@ -262,6 +262,13 @@ static void accelerate(Decoder *d, const AVCodec *codec) {
     }
 }
 
+/* H.265 takes a GPU surface or nothing: FFmpeg would otherwise decode it in software where the device refuses. */
+static enum AVPixelFormat on_the_gpu(AVCodecContext *context, const enum AVPixelFormat *formats) {
+    for (int i = 0; formats[i] != AV_PIX_FMT_NONE; i++)
+        if (formats[i] == AV_PIX_FMT_D3D11) return formats[i];
+    return AV_PIX_FMT_NONE;
+}
+
 static void decoder_free(Decoder *d) {
     avcodec_free_context(&d->context);
     swr_free(&d->resampler);
@@ -289,8 +296,10 @@ JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index
         d->context->pkt_timebase = s->time_base;
         d->context->thread_count = threads;
         d->context->max_pixels = maxPixels;
-        if (hardware) accelerate(d, codec);
-        error = avcodec_open2(d->context, codec, NULL);
+        int gpu_only = codec->id == AV_CODEC_ID_HEVC;
+        if (hardware || gpu_only) accelerate(d, codec);
+        if (gpu_only) d->context->get_format = on_the_gpu;
+        error = gpu_only && !d->context->hw_device_ctx ? AVERROR(ENOSYS) : avcodec_open2(d->context, codec, NULL);
     }
     if (error < 0) {
         decoder_free(d);

@@ -23,6 +23,7 @@ public class FfmpegFuzzTest {
     private static final String[] FIXTURES = {
             "h264-aac.mp4", "h264-flac.mkv", "h264-mp3.mov", "vp9-opus.webm", "av1-opus.mkv", "vp8-vorbis.webm", "subs.mkv",
             "aac.m4a", "mp3.mp3", "flac.flac", "opus.ogg", "vorbis.ogg", "pcm16.wav", "pcmf32.wav", "cue.srt", "cue.vtt",
+            "ac3.mp4", "eac3.mkv", "hevc.mp4",
     };
     private static final int MOST_PACKETS = 400;
 

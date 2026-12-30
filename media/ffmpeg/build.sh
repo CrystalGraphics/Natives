@@ -32,10 +32,10 @@ fi
 [ -d "$WORK/dav1d" ] || git clone -q --depth 1 --branch $DAV1D_TAG https://code.videolan.org/videolan/dav1d.git "$WORK/dav1d"
 
 # Only what media-playback plays: no encoders, filters, programs, devices or protocols
-DECODERS=h264,vp8,vp9,libdav1d,aac,aac_latm,mp3float,opus,vorbis,flac,webvtt,subrip
+DECODERS=h264,vp8,vp9,libdav1d,aac,aac_latm,mp3float,opus,vorbis,flac,webvtt,subrip,ac3,eac3
 DECODERS+=,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,pcm_u8,pcm_alaw,pcm_mulaw
 DEMUXERS=mov,matroska,ogg,mp3,wav,flac,webvtt,srt
-PARSERS=h264,vp8,vp9,av1,aac,aac_latm,mpegaudio,opus,vorbis,flac
+PARSERS=h264,vp8,vp9,av1,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3
 
 build() {
     local platform=$1 target arch os
@@ -49,9 +49,13 @@ build() {
     esac
     echo "== $platform"
     # Decoding on the GPU: Windows only. Linux would need libva at load, macOS Apple headers Zig lacks
-    local hw=()
-    [ $os = mingw32 ] && hw=(--enable-d3d11va
-        --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2)
+    local hw=() decoders=$DECODERS parsers=$PARSERS
+    # H.265 is decoded by the GPU or not at all, so it is built only where there is one to ask
+    if [ $os = mingw32 ]; then
+        hw=(--enable-d3d11va
+            --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,hevc_d3d11va,hevc_d3d11va2)
+        decoders+=,hevc parsers+=,hevc
+    fi
     local start dir=$WORK/build/$platform
     start=$(date +%s)
     rm -rf "$dir" && mkdir -p "$dir/bin" && cd "$dir"
@@ -110,7 +114,7 @@ EOF
         --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect \
         --disable-everything --disable-network --disable-avdevice --disable-avfilter --disable-swscale \
         --enable-swresample --enable-protocol= --enable-libdav1d \
-        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS "${hw[@]}" \
+        --enable-decoder=$decoders --enable-demuxer=$DEMUXERS --enable-parser=$parsers "${hw[@]}" \
         > configure.out 2>&1 || { tail -30 configure.out; tail -30 ffbuild/config.log; exit 1; }
     grep -E '^(standalone assembly|x86 assembler|NEON enabled|threading|License)' configure.out
 

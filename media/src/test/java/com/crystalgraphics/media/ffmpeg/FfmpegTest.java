@@ -37,6 +37,8 @@ public class FfmpegTest {
         plays("flac.flac", null, "flac");
         plays("pcm16.wav", null, "pcm_s16le");
         plays("pcmf32.wav", null, "pcm_f32le");
+        plays("ac3.mp4", null, "ac3");
+        plays("eac3.mkv", null, "eac3");
     }
 
     /** On the GPU where there is a decoder, in software where not: the same frames either way. */
@@ -50,6 +52,28 @@ public class FfmpegTest {
     }
 
     /** How many frames, and their mean luma. */
+    /** Built for Windows alone, and there the GPU's or nothing: software decoding of it is not asked for. */
+    @Test
+    public void h265DecodesOnTheGpuOnly() throws IOException {
+        try (FfDemuxer file = open("hevc.mp4")) {
+            FfStream video = stream(file, FfStream.Type.VIDEO);
+            if (!System.getProperty("os.name").startsWith("Windows")) {
+                assertFalse(video.decodable());
+                return;
+            }
+            assertTrue(video.decodable());
+            FfDecoder probe;
+            try {
+                probe = FfDecoder.video(file, video, 2, 4096 * 4096, false);
+            } catch (IOException noDevice) {
+                System.out.println("H.265: no video device here, so it does not play: " + noDevice.getMessage());
+                return;
+            }
+            probe.close();
+        }
+        assertEquals(10, luma("hevc.mp4", true)[0], 0);
+    }
+
     private double[] luma(String name, boolean hardware) throws IOException {
         try (FfDemuxer file = open(name);
              FfDecoder video = FfDecoder.video(file, stream(file, FfStream.Type.VIDEO), 2, 4096 * 4096, hardware);
