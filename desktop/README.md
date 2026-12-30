@@ -2,8 +2,8 @@
 
 Part of [Natives](../README.md), the native code of CrystalGraphics.
 
-**The operating system's clipboard, drag-and-drop, file icons and open dialog, for a Java program that already has a window.** A small C++
-library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
+**The operating system's clipboard, drag-and-drop, open dialog and file icons, for a Java program that already has a
+window.** A small C++ library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
 
 Window toolkits give Java very little here: GLFW copies plain text only and takes dropped files, LWJGL 2 takes
 nothing, and none of them can start a drag. This library attaches to the window whichever toolkit made it, so LWJGL 2,
@@ -17,23 +17,25 @@ Written and maintained by the CG team.
 Which formats it offers on each system, and how a drag behaves, follow **Chromium** (BSD-3-Clause):
 `ui/base/clipboard/clipboard_win.cc`, `clipboard_util_win.cc`, `clipboard_mac.mm` and
 `ui/base/dragdrop/os_exchange_data_provider_win.cc`; the open dialog follows
-`ui/shell_dialogs/select_file_dialog_linux_portal.cc` and `select_file_dialog_bridge.mm`. Each source file names what it follows.
+`ui/shell_dialogs/select_file_dialog_linux_portal.cc` and `select_file_dialog_bridge.mm`. Linux's icons follow
+freedesktop.org's shared-mime-info and Icon Theme specifications. Each source file names what it follows.
 
 ## What works where
 
 | | Windows x64 | macOS x64, aarch64 | Linux x64, aarch64 (X11) |
 |---|---|---|---|
-| Text, HTML, PNG, SVG, your own MIME types | ✅ | built, never run | ✅ |
-| Files and folders (`text/uri-list`) | ✅ | built, never run | ✅ |
+| Text, HTML, PNG, SVG, your own MIME types | ✅ | ✅ | ✅ |
+| Files and folders (`text/uri-list`) | ✅ | ✅ | ✅ |
 | "These files were cut" | ✅ | no | ✅ |
 | A picture's raw pixels, for programs that take no PNG | ✅ | no (PNG only) | ✅ |
 | Drops from other programs | ✅ | no | ✅ |
 | Dragging out to other programs | ✅ | no | ✅ |
-| File type and program icons | ✅ | ✅ | types only, from the icon theme |
-| Open dialog, for files or a folder | ✅ | built, never run | through the XDG portal |
+| File type icons | ✅ | ✅ | ✅ from the desktop's icon theme |
+| A file's own icon, as a program or shortcut has | ✅ | ✅ | no |
+| Open dialog, for files or a folder | ✅ | ✅ opens and closes | through the XDG portal |
 
-- **✅ means its tests pass there.** *Built, never run* means the binary compiles and ships, and nobody has run it on
-  that system.
+- **✅ means its tests pass there**, on CI's machines. No test picks a file in the macOS dialog, and CI's Linux has no
+  portal, so the Linux dialog's tests are skipped there.
 - A Wayland session is reached through XWayland, and a drag can't cross to or from a program that runs natively on
   Wayland.
 - On X11 a program's copy is handed to the session's clipboard manager as it exits. The manager chooses what it keeps:
@@ -67,6 +69,27 @@ DesktopDrag.pump();                                // once a frame: X11 delivers
 
 A CrystalGraphics or CrystalGUI program never calls this: `runtime/lwjgl/desktop-host` puts it behind `CgClipboard`
 and `CgDragDrop`, which a UI reaches through `UiClipboard` and drag events.
+
+The open dialog holds its thread until it is answered, so give it one of its own:
+
+```java
+DesktopFileDialog dialog = new DesktopFileDialog("Open File", folder, false, true, "Pictures", "*.png;*.jpg");
+new Thread(() -> {
+    List<String> paths = dialog.show(window);      // empty when cancelled
+}).start();
+```
+
+It picks files or folders, never both. macOS offers every filter's files at once.
+
+A file's icon is the one the system's file manager shows, by extension or, for a program or shortcut, by path. It can
+take milliseconds, so ask off the frame thread:
+
+```java
+DesktopIcons.Picture psd = DesktopIcons.forExtension("psd", 32);              // null where the system has none
+DesktopIcons.Picture game = DesktopIcons.forFile("C:\\Games\\game.exe", 32);
+```
+
+A `Picture` holds `rgba`, or `svg` from a Linux theme that draws in SVG. Linux needs no native library for icons.
 
 ## Building
 

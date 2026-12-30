@@ -1,7 +1,8 @@
 # Natives
 
-**The native code of CrystalGraphics**, and the Java that binds it: text shaping and glyph generation, and the
-operating system's clipboard and drag-and-drop. One build compiles all of it, for five platforms, from any one machine.
+**The native code of CrystalGraphics**, and the Java that binds it: text shaping and glyph generation; the operating
+system's clipboard, drag-and-drop, file dialog and file icons; and decoders for pictures, video, sound and subtitles.
+Everything is built for five platforms from any one machine.
 
 Written and maintained by the CG team. CrystalGraphics takes this repository as its `natives` submodule; each module
 is also a plain Java library that runs on Java 8 and up, inside Minecraft or anywhere else.
@@ -11,8 +12,8 @@ is also a plain Java library that runs on Java 8 and up, inside Minecraft or any
 | Module | What it does | Native library |
 |---|---|---|
 | [`fonts/`](fonts/README.md) | Loads fonts (FreeType), shapes text (HarfBuzz), generates distance-field glyphs (MSDFgen), and checks fonts from strangers before FreeType sees them (OTS, with WOFF and WOFF2) | `freetype_msdfgen_harfbuzz_jni` |
-| [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), drags to and from other programs, and the system's file icons | `crystal_desktop` |
-| [`media/`](media/README.md) | Decodes pictures (AVIF, JPEG XL) and reads video and sound (FFmpeg) | `crystal_dav1d`, `crystal_avif`, `crystal_jxl`, `crystal_ffmpeg` |
+| [`desktop/`](desktop/README.md) | The clipboard by format (text, HTML, pictures, SVG, files), drags to and from other programs, the system's open dialog and its file icons | `crystal_desktop` |
+| [`media/`](media/README.md) | Decodes pictures (AVIF, JPEG XL), video and sound (FFmpeg) and ASS subtitles (libass) | `crystal_dav1d`, `crystal_avif`, `crystal_jxl`, `crystal_ffmpeg` and FFmpeg's four, `crystal_ass` |
 | [`loader/`](loader/README.md) | Java only: finds a native library, unpacks it and loads it once | none |
 
 The Gradle project of the fonts module is `:freetype-msdfgen-harfbuzz-bindings`, the name its artifact is known by.
@@ -25,8 +26,8 @@ The Gradle project of the fonts module is `:freetype-msdfgen-harfbuzz-bindings`,
 | Linux (glibc) | ✅ | ✅ |
 | macOS | ✅ | ✅ |
 
-All of these are built. What each library does on each system is in its module's README: parts of `desktop` are
-Windows only so far, and its macOS and Linux code has not been run yet.
+All of these are built, and CI tests each. What each library does on each system is in its module's README: some
+parts of `desktop` are not written for macOS, and GPU video decoding is Windows only.
 
 ## Using a library
 
@@ -54,7 +55,7 @@ You need a JDK 17 or newer to run Gradle. You don't need a C or C++ toolchain: t
 
 ```bash
 ./gradlew build            # every module, and its tests on this system
-./gradlew buildNatives     # every native library, for all five platforms
+./gradlew buildNatives     # every library Gradle builds, for all five platforms
 
 # one library, one platform
 ./gradlew :desktop:buildNatives -PnativeBuild.targets=x86_64-windows
@@ -66,8 +67,9 @@ The targets are `x86_64-windows`, `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_
   native build**. Commit the binaries with the source change that made them.
 - What a library is compiled from is listed in its module's `gradle.properties`; `native-build.gradle.kts` is the one
   build they share.
-- A push runs [the workflow](.github/workflows/natives.yml): it builds every library, then loads and tests them on
-  Windows, Linux and macOS, on both processor types where there are two.
+- FFmpeg and libass are the exception: [`media`](media/README.md#building) builds each with a script, on Linux or WSL.
+- A push runs [the workflow](.github/workflows/natives.yml): it builds what Gradle builds, then loads and tests every
+  library on Windows, Linux and macOS, on both processor types where there are two.
 
 ## Releases
 
@@ -75,8 +77,8 @@ Each library is released on its own, tagged `<module>-v<version>`, so a change t
 other again. `v1.0.0` is the text library's, from before there were modules.
 
 CrystalGraphics' jar doesn't carry the text library: a client downloads the one for its platform from the release, and
-checks its digest. **A release is never edited**; a rebuilt library is a new release. The desktop library has no release
-yet, so its binaries ship in the jar.
+checks its digest. **A release is never edited**; a rebuilt library is a new release. The desktop and media libraries
+have no release yet, so their binaries ship in the jar.
 
 ## Licence
 
@@ -90,8 +92,10 @@ This repository is MIT. What is compiled into the libraries keeps its own licenc
 - **Brotli**: MIT
 - **zlib**: the zlib licence
 - **dav1d**, **libavif**: BSD-2-Clause
-- **libyuv**: BSD-3-Clause
+- **libyuv**, **libjxl**, **highway**: BSD-3-Clause
+- **libass**: ISC
 - **FFmpeg**: LGPL 2.1 or later, in shared libraries of its own, replaceable
+- **FriBidi**: LGPL 2.1 or later, inside `crystal_ass`, which is rebuildable and replaceable
 
 `desktop` follows **Chromium** (BSD-3-Clause) in the formats it offers.
 
