@@ -25,6 +25,7 @@ public class FfmpegTest {
     @Test
     public void everyContainerAndCodecDecodes() throws IOException {
         plays("h264-aac.mp4", "h264", "aac");
+        plays("h264-aac.ts", "h264", "aac");
         plays("h264-mp3.mov", "h264", "mp3");
         plays("aac.m4a", null, "aac");
         plays("vp8-vorbis.webm", "vp8", "vorbis");
