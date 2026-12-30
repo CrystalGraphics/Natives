@@ -99,8 +99,6 @@ exit 0
 EOF
     chmod +x bin/pkg-config
 
-    local extra=()
-    [ $os = darwin ] && extra+=(--install-name-dir=@loader_path)
     "$WORK/FFmpeg/configure" --prefix="$dir/out" --enable-cross-compile --arch=$arch --target-os=$os \
         --cc="$dir/bin/cc" --cxx="$dir/bin/cxx" --ar="$dir/bin/ar" --ranlib="$dir/bin/ranlib" \
         --pkg-config="$dir/bin/pkg-config" --host-cc=gcc --nm=nm --strip=true --build-suffix=_crystal \
@@ -108,7 +106,7 @@ EOF
         --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect \
         --disable-everything --disable-network --disable-avdevice --disable-avfilter --disable-swscale \
         --enable-swresample --enable-protocol= --enable-libdav1d \
-        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS "${extra[@]}" \
+        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS \
         > configure.out 2>&1 || { tail -30 configure.out; tail -30 ffbuild/config.log; exit 1; }
     grep -E '^(standalone assembly|x86 assembler|NEON enabled|threading|License)' configure.out
 
@@ -122,6 +120,8 @@ EOF
         [ $arch = x86_64 ] && echo '%define PREFIX' >> config.asm
         sed -i 's/^#define EXTERN_ASM $/#define EXTERN_ASM _/' config.h
         sed -i 's/-compatibility_version,$(LIBMAJOR) /-compatibility_version,$(LIBMAJOR).0.0 /' ffbuild/config.mak
+        # Each asks for the others by the name its file has here, and finds the one already loaded, as with dav1d
+        sed -i 's|$(INSTALL_NAME_DIR)/$(SLIBNAME_WITH_MAJOR)|@rpath/$(SLIBPREF)$(FULLNAME)-$(LIBMAJOR)$(SLIBSUF)|' ffbuild/config.mak
     fi
 
     nice -n 19 make -j"$JOBS" > make.out 2>&1 || { grep -m15 -iE 'error|undefined' make.out | cut -c1-300; exit 1; }
