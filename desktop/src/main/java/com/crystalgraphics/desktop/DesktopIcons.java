@@ -82,7 +82,8 @@ public final class DesktopIcons {
         return picture(path, true, size);
     }
 
-    private static Picture picture(String path, boolean real, int size) {
+    /** One at a time: the Windows shell fails most of several first asks made at once. */
+    private static synchronized Picture picture(String path, boolean real, int size) {
         if (!isAvailable()) return null;
         byte[] bytes = NativeDesktop.icon(path.getBytes(StandardCharsets.UTF_8), real, size);
         if (bytes == null) return null;

@@ -4,6 +4,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.stream.Stream;
 
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
@@ -30,6 +31,12 @@ public class DesktopIconsTest {
     public void aTypeHasAPictureWithoutAFile() {
         assertTrue(opaque(DesktopIcons.forExtension("txt", 32)) > 0);
         assertTrue(DesktopIcons.forExtension("txt", 16).width < DesktopIcons.forExtension("txt", 48).width);
+    }
+
+    @Test
+    public void manyAskedAtOnceAllAnswer() {
+        Stream.of("txt", "zip", "pdf", "mp3", "mp4", "png", "html", "exe").parallel()
+                .forEach(type -> assertNotNull(type, DesktopIcons.forExtension(type, 16)));
     }
 
     @Test
