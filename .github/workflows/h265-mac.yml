@@ -1,0 +1,38 @@
+name: h265-mac
+
+# Builds the macOS FFmpeg libraries and tests them; checks Linux's fallback alongside. Throwaway branch, never merged.
+on: [push]
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: brew list nasm >/dev/null 2>&1 || brew install nasm
+      - name: Build both macOS libraries
+        run: JOBS=$(sysctl -n hw.ncpu) bash media/ffmpeg/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-natives
+          path: media/src/main/resources/natives/macos-*
+      - name: Test, H.265 required
+        run: CRYSTAL_H265_REQUIRED=1 ./gradlew :media:test --tests "com.crystalgraphics.media.ffmpeg.*" -i | grep -E 'H\.265|hevc|decoded|FAILED|BUILD|Exception' ; exit ${PIPESTATUS[0]}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            ~/.cache/crystal-ffmpeg/build/*/ffbuild/config.log
+            ~/.cache/crystal-ffmpeg/build/*/make.out
+            **/hs_err_pid*.log
+            media/build/test-results
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: ./gradlew :media:test --tests "com.crystalgraphics.media.ffmpeg.*" -i | grep -E 'H\.265|hevc|decoded|FAILED|BUILD|Exception' ; exit ${PIPESTATUS[0]}
