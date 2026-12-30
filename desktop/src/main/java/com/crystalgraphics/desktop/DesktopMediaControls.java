@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
  * }</pre>
  *
  * <ul>
- *   <li>Call it on the thread that pumps the window's events.</li>
+ *   <li>Call it from any thread, one at a time.</li>
  *   <li>{@link #show} crosses into another process: call it when something changes, not every frame.</li>
  *   <li>{@link #clear} when nothing is left to control, or the card stays.</li>
  *   <li>The play key arrives as {@link #PLAY} or {@link #PAUSE}, by what was last shown.</li>

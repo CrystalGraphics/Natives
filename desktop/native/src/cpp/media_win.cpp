@@ -139,11 +139,19 @@ struct Text {
 ISystemMediaTransportControls* controls = nullptr;
 IControls2* timelined = nullptr;    // null before Windows 10 1703
 intptr_t attached = 0;
+std::string shownTitle, shownArtist;
+
+/** Each thread joins the runtime once; one that already runs COM its own way is left as it is. */
+void join() {
+    static thread_local bool joined = false;
+    if (!joined) winrt.initialize(RO_INIT_MULTITHREADED);
+    joined = true;
+}
 
 bool attach(intptr_t window) {
-    if (controls && attached == window) return true;
     if (!window || (!winrt.factory && !winrt.load())) return false;
-    winrt.initialize(RO_INIT_SINGLETHREADED);
+    join();
+    if (controls && attached == window) return true;
     ISystemMediaTransportControlsInterop* interop = nullptr;
     Text type(L"Windows.Media.SystemMediaTransportControls");
     if (FAILED(winrt.factory(type.value, INTEROP, (void**) &interop))) return false;
@@ -156,6 +164,7 @@ bool attach(intptr_t window) {
     controls = made;
     timelined = nullptr;
     attached = window;
+    shownTitle.clear();
 
     EventRegistrationToken token;
     typedef ABI::Windows::Foundation::ITypedEventHandler<ABI::Windows::Media::SystemMediaTransportControls*,
@@ -200,7 +209,10 @@ bool mediaShow(intptr_t window, const MediaShowing& showing) {
     controls->put_IsPauseEnabled(true);
     controls->put_IsStopEnabled(true);
     ISystemMediaTransportControlsDisplayUpdater* display = nullptr;
-    if (SUCCEEDED(controls->get_DisplayUpdater(&display)) && display) {
+    bool renamed = showing.title != shownTitle || showing.artist != shownArtist;
+    if (renamed && SUCCEEDED(controls->get_DisplayUpdater(&display)) && display) {
+        shownTitle = showing.title;
+        shownArtist = showing.artist;
         display->put_Type(ABI::Windows::Media::MediaPlaybackType_Music);
         IMusicDisplayProperties* music = nullptr;
         if (SUCCEEDED(display->get_MusicProperties(&music)) && music) {
@@ -221,6 +233,9 @@ bool mediaShow(intptr_t window, const MediaShowing& showing) {
 
 void mediaClear() {
     if (!controls) return;
+    join();
+    shownTitle.clear();
+    shownArtist.clear();
     controls->put_PlaybackStatus(ABI::Windows::Media::MediaPlaybackStatus_Closed);
     ISystemMediaTransportControlsDisplayUpdater* display = nullptr;
     if (SUCCEEDED(controls->get_DisplayUpdater(&display)) && display) {
