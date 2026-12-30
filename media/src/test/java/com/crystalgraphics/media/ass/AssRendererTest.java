@@ -1,9 +1,14 @@
 package com.crystalgraphics.media.ass;
 
+import org.junit.Assume;
 import org.junit.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -13,7 +18,7 @@ import static org.junit.Assert.assertTrue;
 
 public class AssRendererTest {
 
-    /** A drawing, so it needs no font: a red square of 40 by 40 at 10, 20. */
+    /** A drawing: a red square of 40 by 40 at 10, 20. libass still wants a font before it draws one. */
     private static final String SCRIPT = "[Script Info]\nScriptType: v4.00+\nPlayResX: 160\nPlayResY: 120\n\n"
             + "[V4+ Styles]\nFormat: Name, PrimaryColour, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
             + "Style: Default,&H000000FF,1,0,0,7,0,0,0\n\n"
@@ -28,9 +33,30 @@ public class AssRendererTest {
         return out.getInt(((y - box[1]) * box[2] + x - box[0]) * 4);
     }
 
+    /** A font file and its family: the only fonts there are where libass has no system provider, as on Linux. */
+    private static final String[][] FONTS = {
+            {"C:/Windows/Fonts/arial.ttf", "Arial"},
+            {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "DejaVu Sans"},
+            {"/System/Library/Fonts/Supplemental/Arial.ttf", "Arial"}};
+
+    private static AssRenderer renderer() {
+        for (String[] font : FONTS) {
+            if (!Files.exists(Paths.get(font[0]))) continue;
+            AssRenderer ass = new AssRenderer(font[1]);
+            try {
+                ass.addFont(font[0], Files.readAllBytes(Paths.get(font[0])));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return ass;
+        }
+        Assume.assumeTrue("no known font here", false);
+        return null;
+    }
+
     @Test
     public void aScriptIsDrawnPremultipliedAndOnlyWhenItChanges() {
-        try (AssRenderer ass = new AssRenderer("Nothing")) {
+        try (AssRenderer ass = renderer()) {
             assertTrue(ass.script(SCRIPT.getBytes(StandardCharsets.UTF_8)));
             assertTrue(ass.render(1500, 160, 120, box, out) > 0);
             // The rectangle is libass's bitmaps', which are padded: it holds the square
@@ -46,7 +72,7 @@ public class AssRendererTest {
 
     @Test
     public void aSmallBufferIsToldWhatItNeedsAndThenDrawn() {
-        try (AssRenderer ass = new AssRenderer("Nothing")) {
+        try (AssRenderer ass = renderer()) {
             ass.script(SCRIPT.getBytes(StandardCharsets.UTF_8));
             long needed = -ass.render(1500, 160, 120, box, ByteBuffer.allocateDirect(16));
             assertTrue(needed > 16);
@@ -56,7 +82,7 @@ public class AssRendererTest {
 
     @Test
     public void aContainersEventsDraw() {
-        try (AssRenderer ass = new AssRenderer("Nothing")) {
+        try (AssRenderer ass = renderer()) {
             ass.header(SCRIPT.substring(0, SCRIPT.indexOf("Dialogue")).getBytes(StandardCharsets.UTF_8));
             byte[] packet = "0,0,Default,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 20 0 20 20 0 20".getBytes(StandardCharsets.UTF_8);
             ass.event(packet, 500, 1000);
@@ -78,7 +104,7 @@ public class AssRendererTest {
         byte[] tags = "0,0,Default,,0,0,0,,{\\t(\\frz360\\fscx400\\bord9\\blur9)\\move(0,0,9,9)\\p1}m 0 0 b 9 9 9 0 0 9"
                 .getBytes(StandardCharsets.UTF_8);
         Random random = new Random(1);
-        try (AssRenderer ass = new AssRenderer("Nothing")) {
+        try (AssRenderer ass = renderer()) {
             for (int run = 0; run < runs; run++) {
                 ass.script(damaged(script, random));
                 ass.event(damaged(tags, random), 0, 5000);
@@ -98,7 +124,7 @@ public class AssRendererTest {
 
     @Test
     public void junkIsRefused() {
-        try (AssRenderer ass = new AssRenderer("Nothing")) {
+        try (AssRenderer ass = renderer()) {
             assertFalse(ass.script(new byte[] {1, 2, 3}));
         }
     }

@@ -87,9 +87,11 @@ build() {
     local cflags=(-target $target -O2 -ffunction-sections -fdata-sections -fvisibility=hidden -fPIC -fno-sanitize=undefined)
     local posix=()
     [ $os != windows ] && posix=(-DHAVE_PTHREAD=1)
+    local pids=()
     compile() { # object compiler args...
         local object=$1 tool=$2; shift 2
         "$ZIG" "$tool" "${cflags[@]}" "$@" -c -o "obj/$object.o" &
+        pids+=($!)
         while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
     }
 
@@ -147,7 +149,8 @@ build() {
     [ $os = windows ] && prefix= suffix=dll && link=(-lgdi32 -lole32 -luuid)
     compile shim cc -DFRIBIDI_LIB_STATIC -I"$ass" -I"$HERE/../../include/jni" -I"$HERE/../../include/jni/$headers" \
         -Wall -Wno-unused-parameter "$HERE/shim/crystal_ass.c"
-    wait
+    # One at a time: a bare wait drops a failed compile's status
+    for f in "${pids[@]}"; do wait "$f"; done
 
     local library=${prefix}crystal_ass.$suffix
     "$ZIG" c++ -target $target -shared -s -Wl,--gc-sections "${names[@]}" -o "$library" obj/*.o "${link[@]}"
