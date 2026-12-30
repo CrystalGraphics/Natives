@@ -44,9 +44,17 @@ public final class FfDemuxer implements AutoCloseable {
 
     /** Reads the header and enough packets to know every track. */
     public static FfDemuxer open(FfInput input) throws IOException {
+        return open(input, 64, Integer.MAX_VALUE);
+    }
+
+    /**
+     * {@link #open(FfInput)} for a file from someone else: at most {@code maxStreams} tracks (64 at most), and no
+     * picture over {@code maxPixels} is decoded while it is probed.
+     */
+    public static FfDemuxer open(FfInput input, int maxStreams, long maxPixels) throws IOException {
         Ffmpeg.load();
         FfDemuxer demuxer = new FfDemuxer(input);
-        demuxer.handle = nOpen(demuxer, demuxer.window, input.length(), input.seekable());
+        demuxer.handle = nOpen(demuxer, demuxer.window, input.length(), input.seekable(), maxStreams, maxPixels);
         if (demuxer.handle == 0) throw new IOException("Out of memory");
         demuxer.describe();
         return demuxer;
@@ -137,7 +145,8 @@ public final class FfDemuxer implements AutoCloseable {
         return input.read(position, window);
     }
 
-    private static native long nOpen(FfDemuxer owner, ByteBuffer window, long length, boolean seekable) throws IOException;
+    private static native long nOpen(FfDemuxer owner, ByteBuffer window, long length, boolean seekable,
+                                     int maxStreams, long maxPixels) throws IOException;
 
     private static native void nInfo(long handle, long[] out);
 

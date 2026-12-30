@@ -100,7 +100,8 @@ static void demuxer_free(JNIEnv *env, Demuxer *d) {
     free(d);
 }
 
-JNI(jlong, FfDemuxer, nOpen)(JNIEnv *env, jclass type, jobject owner, jobject window, jlong length, jboolean seekable) {
+JNI(jlong, FfDemuxer, nOpen)(JNIEnv *env, jclass type, jobject owner, jobject window, jlong length, jboolean seekable,
+                             jint maxStreams, jlong maxPixels) {
     Demuxer *d = calloc(1, sizeof *d);
     if (!d) return 0;
     d->env = env;
@@ -119,9 +120,16 @@ JNI(jlong, FfDemuxer, nOpen)(JNIEnv *env, jclass type, jobject owner, jobject wi
     }
     d->format->pb = d->io;
     d->format->flags |= AVFMT_FLAG_CUSTOM_IO;
-    d->format->max_streams = 64;
+    d->format->max_streams = maxStreams < 1 ? 1 : maxStreams > 64 ? 64 : maxStreams;
     int error = avformat_open_input(&d->format, NULL, NULL, NULL);
-    if (error >= 0) error = avformat_find_stream_info(d->format, NULL);
+    if (error >= 0) {
+        /* Probing decodes pictures, so each track's decoder takes the limit too */
+        AVDictionary *limits[64] = {0};
+        unsigned tracks = d->format->nb_streams;
+        for (unsigned i = 0; i < tracks; i++) av_dict_set_int(&limits[i], "max_pixels", maxPixels, 0);
+        error = avformat_find_stream_info(d->format, limits);
+        for (unsigned i = 0; i < tracks; i++) av_dict_free(&limits[i]);
+    }
     if (error < 0 || d->failed) {
         demuxer_free(env, d);
         throw_io(env, "Not a media file that can be read", error);
