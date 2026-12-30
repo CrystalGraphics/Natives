@@ -39,6 +39,48 @@ public class FfmpegTest {
         plays("pcmf32.wav", null, "pcm_f32le");
     }
 
+    /** On the GPU where there is a decoder, in software where not: the same frames either way. */
+    @Test
+    public void hardwareDecodesAsSoftwareDoes() throws IOException {
+        for (String name : new String[] {"h264-aac.mp4", "vp9-opus.webm", "vp9-256.webm"}) {
+            double[] software = luma(name, false), hardware = luma(name, true);
+            assertEquals(name + " frames", software[0], hardware[0], 0);
+            assertEquals(name + " brightness", software[1], hardware[1], 2);
+        }
+    }
+
+    /** How many frames, and their mean luma. */
+    private double[] luma(String name, boolean hardware) throws IOException {
+        try (FfDemuxer file = open(name);
+             FfDecoder video = FfDecoder.video(file, stream(file, FfStream.Type.VIDEO), 2, 4096 * 4096, hardware);
+             FfPacket packet = new FfPacket();
+             FfFrame frame = new FfFrame()) {
+            int track = stream(file, FfStream.Type.VIDEO).index(), frames = 0;
+            double sum = 0;
+            boolean ending = false, gpu = false;
+            while (!video.drained()) {
+                if (video.receive(frame)) {
+                    ByteBuffer pixels = ByteBuffer.allocateDirect(frame.bytes());
+                    frame.copy(pixels);
+                    long total = 0;
+                    for (int i = 0; i < frame.width() * frame.height(); i++) total += pixels.get(i) & 0xFF;
+                    sum += total / (double) (frame.width() * frame.height());
+                    frames++;
+                    gpu |= video.hardware();
+                } else if (ending) {
+                    if (!video.drained()) break;
+                } else if (!file.read(packet)) {
+                    video.send(null);
+                    ending = true;
+                } else if (packet.stream() == track) {
+                    while (!video.send(packet)) assertTrue(video.receive(frame));
+                }
+            }
+            if (hardware) System.out.println(name + " decoded " + (gpu ? "on the GPU" : "in software"));
+            return new double[] {frames, sum / frames};
+        }
+    }
+
     @Test
     public void tenBitsAndPlaneSizesAreReported() throws IOException {
         try (FfDemuxer file = open("av1-opus.mkv");

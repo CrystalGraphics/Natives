@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
@@ -34,6 +35,8 @@ typedef struct {
     AVChannelLayout from;
     AVRational time_base;
     int from_rate, from_format, rate, channels;
+    AVFrame *surface;    /* where a hardware decoder's frames arrive; null for software */
+    int hardware;        /* the last frame came from the GPU */
 } Decoder;
 
 static void throw_io(JNIEnv *env, const char *what, int error) {
@@ -236,15 +239,31 @@ JNI(void, FfPacket, nFree)(JNIEnv *env, jclass type, jlong handle) {
 
 /* -- decoder ------------------------------------------------------------------------------------------------------- */
 
+/* A device for the first way this build can decode the codec on the GPU. Where there is none, or it cannot be made,
+ * the decoder stays a software one; so does a stream the device refuses, which FFmpeg sees to itself. */
+static void accelerate(Decoder *d, const AVCodec *codec) {
+    const AVCodecHWConfig *config;
+    for (int i = 0; (config = avcodec_get_hw_config(codec, i)) != NULL; i++) {
+        if (!(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) continue;
+        AVBufferRef *device = NULL;
+        if (av_hwdevice_ctx_create(&device, config->device_type, NULL, NULL, 0) < 0) continue;
+        d->surface = av_frame_alloc();
+        if (d->surface) d->context->hw_device_ctx = device;
+        else av_buffer_unref(&device);
+        return;
+    }
+}
+
 static void decoder_free(Decoder *d) {
     avcodec_free_context(&d->context);
     swr_free(&d->resampler);
     av_channel_layout_uninit(&d->from);
+    av_frame_free(&d->surface);
     free(d);
 }
 
 JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index, jint threads, jlong maxPixels,
-                             jint rate, jint channels) {
+                             jint rate, jint channels, jboolean hardware) {
     AVStream *s = PTR(Demuxer, demuxer)->format->streams[index];
     const AVCodec *codec = avcodec_find_decoder(s->codecpar->codec_id);
     if (!codec) {
@@ -262,6 +281,7 @@ JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index
         d->context->pkt_timebase = s->time_base;
         d->context->thread_count = threads;
         d->context->max_pixels = maxPixels;
+        if (hardware) accelerate(d, codec);
         error = avcodec_open2(d->context, codec, NULL);
     }
     if (error < 0) {
@@ -285,7 +305,20 @@ JNI(jint, FfDecoder, nSend)(JNIEnv *env, jclass type, jlong handle, jlong packet
 /* 1 a frame, 0 more packets, -1 drained */
 JNI(jint, FfDecoder, nReceive)(JNIEnv *env, jclass type, jlong handle, jlong frame) {
     Decoder *d = PTR(Decoder, handle);
-    int error = avcodec_receive_frame(d->context, PTR(AVFrame, frame));
+    AVFrame *into = PTR(AVFrame, frame), *got = d->surface ? d->surface : into;
+    int error = avcodec_receive_frame(d->context, got);
+    if (error >= 0 && got != into) {
+        const AVPixFmtDescriptor *held = av_pix_fmt_desc_get(got->format);
+        d->hardware = held && held->flags & AV_PIX_FMT_FLAG_HWACCEL;
+        if (!d->hardware) {
+            av_frame_move_ref(into, got);
+        } else {
+            /* Out of GPU memory, as NV12 or P010 */
+            error = av_hwframe_transfer_data(into, got, 0);
+            if (error >= 0) error = av_frame_copy_props(into, got);
+            av_frame_unref(got);
+        }
+    }
     if (error >= 0) return 1;
     if (error == AVERROR(EAGAIN) || error == AVERROR_INVALIDDATA) return 0;
     if (error == AVERROR_EOF) return -1;
@@ -297,7 +330,12 @@ JNI(jint, FfDecoder, nReceive)(JNIEnv *env, jclass type, jlong handle, jlong fra
 JNI(void, FfDecoder, nFlush)(JNIEnv *env, jclass type, jlong handle) {
     Decoder *d = PTR(Decoder, handle);
     avcodec_flush_buffers(d->context);
+    if (d->surface) av_frame_unref(d->surface);
     swr_free(&d->resampler);
+}
+
+JNI(jboolean, FfDecoder, nHardware)(JNIEnv *env, jclass type, jlong handle) {
+    return PTR(Decoder, handle)->hardware;
 }
 
 /* Skips frames nothing references, for a decoder that has fallen behind */

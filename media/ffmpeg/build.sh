@@ -48,6 +48,10 @@ build() {
         *) echo "no platform $platform" >&2; exit 1 ;;
     esac
     echo "== $platform"
+    # Decoding on the GPU: Windows only. Linux would need libva at load, macOS Apple headers Zig lacks
+    local hw=()
+    [ $os = mingw32 ] && hw=(--enable-d3d11va
+        --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2)
     local start dir=$WORK/build/$platform
     start=$(date +%s)
     rm -rf "$dir" && mkdir -p "$dir/bin" && cd "$dir"
@@ -106,7 +110,7 @@ EOF
         --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect \
         --disable-everything --disable-network --disable-avdevice --disable-avfilter --disable-swscale \
         --enable-swresample --enable-protocol= --enable-libdav1d \
-        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS \
+        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS "${hw[@]}" \
         > configure.out 2>&1 || { tail -30 configure.out; tail -30 ffbuild/config.log; exit 1; }
     grep -E '^(standalone assembly|x86 assembler|NEON enabled|threading|License)' configure.out
 

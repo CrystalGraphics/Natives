@@ -38,17 +38,31 @@ public final class FfDecoder implements AutoCloseable {
      * @param maxPixels a picture larger than this is refused
      */
     public static FfDecoder video(FfDemuxer file, FfStream stream, int threads, long maxPixels) throws IOException {
-        return open(file, stream, Math.max(1, threads), maxPixels, 0, 0);
+        return video(file, stream, threads, maxPixels, false);
+    }
+
+    /**
+     * @param hardware decode on the GPU where the platform and the stream allow (H.264 and VP9 by D3D11 on Windows),
+     *                 in software where not. Frames arrive in memory either way; {@link #hardware()} says which.
+     */
+    public static FfDecoder video(FfDemuxer file, FfStream stream, int threads, long maxPixels, boolean hardware)
+            throws IOException {
+        return open(file, stream, Math.max(1, threads), maxPixels, 0, 0, hardware);
+    }
+
+    /** Whether the last frame received was decoded by the GPU. */
+    public boolean hardware() {
+        return nHardware(handle());
     }
 
     /** Sound comes out resampled to {@code sampleRate}, mixed to {@code channels}. */
     public static FfDecoder audio(FfDemuxer file, FfStream stream, int sampleRate, int channels) throws IOException {
-        return open(file, stream, 1, 0x7fffffffL, sampleRate, channels);
+        return open(file, stream, 1, 0x7fffffffL, sampleRate, channels, false);
     }
 
-    private static FfDecoder open(FfDemuxer file, FfStream stream, int threads, long maxPixels, int rate, int channels)
-            throws IOException {
-        long handle = nOpen(file.handle(), stream.index(), threads, maxPixels, rate, channels);
+    private static FfDecoder open(FfDemuxer file, FfStream stream, int threads, long maxPixels, int rate, int channels,
+                                  boolean hardware) throws IOException {
+        long handle = nOpen(file.handle(), stream.index(), threads, maxPixels, rate, channels, hardware);
         if (handle == 0) throw new IOException("Out of memory");
         return new FfDecoder(handle, channels);
     }
@@ -108,8 +122,10 @@ public final class FfDecoder implements AutoCloseable {
         handle = 0;
     }
 
-    private static native long nOpen(long demuxer, int stream, int threads, long maxPixels, int rate, int channels)
-            throws IOException;
+    private static native long nOpen(long demuxer, int stream, int threads, long maxPixels, int rate, int channels,
+                                     boolean hardware) throws IOException;
+
+    private static native boolean nHardware(long handle);
 
     private static native int nSend(long handle, long packet) throws IOException;
 
