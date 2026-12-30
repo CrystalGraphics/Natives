@@ -13,6 +13,7 @@ typedef struct {
     ASS_Renderer *renderer;
     ASS_Track *track;
     int width, height, video_width, video_height, fonts_set;
+    double line_position;
     char *family;
 } Ass;
 
@@ -106,6 +107,15 @@ JNI(void, AssRenderer, nVideoSize)(JNIEnv *env, jclass type, jlong handle, jint 
     if (width == a->video_width && height == a->video_height) return;
     a->video_width = width;
     a->video_height = height;
+    a->width = 0;
+}
+
+/* libass moves only the lines a script leaves at the bottom; the same value again costs nothing there. */
+JNI(void, AssRenderer, nLinePosition)(JNIEnv *env, jclass type, jlong handle, jdouble percent) {
+    Ass *a = PTR(handle);
+    if (percent == a->line_position) return;
+    a->line_position = percent;
+    ass_set_line_position(a->renderer, percent);
     a->width = 0;
 }
 

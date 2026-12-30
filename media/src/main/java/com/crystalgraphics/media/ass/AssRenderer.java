@@ -79,6 +79,18 @@ public final class AssRenderer implements AutoCloseable {
     }
 
     /**
+     * How far up the frame the lines a script leaves at the bottom are drawn: 0, the default, where it says; 100 at
+     * the top. Lines it places itself stay put.
+     *
+     * <pre>{@code
+     * ass.linePosition(12);    // clear of a control bar over the bottom eighth
+     * }</pre>
+     */
+    public void linePosition(double percent) {
+        nLinePosition(open(), percent);
+    }
+
+    /**
      * The frame at {@code millis}, drawn {@code width} by {@code height} into the start of {@code out}, a direct
      * buffer: each rectangle's rows, {@code its width * 4} bytes each, after the rectangle before. They never overlap.
      *
@@ -114,6 +126,8 @@ public final class AssRenderer implements AutoCloseable {
     private static native boolean nScript(long handle, byte[] file);
 
     private static native void nVideoSize(long handle, int width, int height);
+
+    private static native void nLinePosition(long handle, double percent);
 
     private static native long nRender(long handle, long time, int width, int height, int[] box, ByteBuffer out);
 

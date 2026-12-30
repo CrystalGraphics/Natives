@@ -41,6 +41,14 @@ public class AssRendererTest {
         return 0;
     }
 
+    /** The lowest row of a 160 by 120 frame with anything on it. */
+    private int lowest() {
+        for (int y = 119; y > 0; y--) {
+            for (int x = 0; x < 160; x++) if ((pixel(x, y) & 0xFF) != 0) return y;
+        }
+        return 0;
+    }
+
     /** A font file and its family: the only fonts there are where libass has no system provider, as on Linux. */
     private static final String[][] FONTS = {
             {"C:/Windows/Fonts/arial.ttf", "Arial"},
@@ -88,6 +96,28 @@ public class AssRendererTest {
             assertEquals(0xFF0000FF, pixel(21, 41));
             assertEquals(0xFF0000FF, pixel(98, 118));
             assertEquals(0, pixel(102, 80) & 0xFF);
+        }
+    }
+
+    @Test
+    public void aLinePositionMovesBottomLinesAndNotPlacedOnes() {
+        try (AssRenderer ass = renderer()) {
+            // A line of text at the bottom (alignment 2), and the square placed at 10, 20
+            String script = SCRIPT.replace("1,0,0,7,0,0,0", "1,0,0,2,0,0,0")
+                    + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,HELLO\n";
+            assertTrue(ass.script(script.getBytes(StandardCharsets.UTF_8)));
+            assertTrue(ass.render(1500, 160, 120, boxes, out) > 0);
+            int before = lowest();
+            assertEquals(0xFF0000FF, pixel(30, 40));
+
+            ass.linePosition(25);
+            assertTrue(ass.render(1500, 160, 120, boxes, out) > 0);
+            // A quarter of the 120 rows up, while the placed square stays
+            assertTrue(before + " to " + lowest(), before - lowest() >= 25 && before - lowest() <= 35);
+            assertEquals(0xFF0000FF, pixel(30, 40));
+
+            ass.linePosition(25);
+            assertEquals(0, ass.render(1500, 160, 120, boxes, out));
         }
     }
 
