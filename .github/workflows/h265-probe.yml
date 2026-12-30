@@ -1,0 +1,46 @@
+name: h265-probe
+
+# Can a hosted runner decode H.265 through the OS? Throwaway branch, never merged.
+on: [push]
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: What VideoToolbox says
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          cat > probe.swift <<'EOF'
+          import VideoToolbox
+          print("H.265 hardware decode:", VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC))
+          print("H.264 hardware decode:", VTIsHardwareDecodeSupported(kCMVideoCodecType_H264))
+          EOF
+          swift probe.swift
+      - name: Decode the fixture through VideoToolbox
+        run: |
+          brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+          # videotoolbox_vld as the output fails rather than falling back to FFmpeg's own decoder
+          ffmpeg -v verbose -hwaccel videotoolbox -hwaccel_output_format videotoolbox_vld \
+            -i media/src/test/resources/ffmpeg/hevc.mp4 -vf hwdownload,format=nv12 -f framemd5 - 2>&1 | tail -30
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: What VA-API has
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq vainfo mesa-va-drivers ffmpeg >/dev/null
+          ls -l /dev/dri || echo "no /dev/dri"
+          vainfo --display drm || echo "vainfo: nothing"
+          # The kernel's virtual card, in case a software driver can sit on it
+          sudo modprobe vgem && ls -l /dev/dri || echo "no vgem"
+          sudo vainfo --display drm || echo "vainfo on vgem: nothing"
