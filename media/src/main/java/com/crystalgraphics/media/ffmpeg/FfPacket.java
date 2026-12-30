@@ -64,6 +64,28 @@ public final class FfPacket implements AutoCloseable {
         return handle;
     }
 
+    /**
+     * Gives the decoder this packet is sent to new codec setup, as {@link FfDemuxer#codecData} gives it, from this
+     * packet on. For a stream that changes size part way, where the setup is beside the packets and not in them.
+     *
+     * <pre>{@code
+     * if (FfPacket.canSetUp() && packet.isKey()) packet.setup(other.codecData(video));
+     * }</pre>
+     */
+    public void setup(byte[] codecData) {
+        nSetup(handle, codecData);
+    }
+
+    /** Whether the loaded library has {@link #setup}: one built before it has not. */
+    public static boolean canSetUp() {
+        try (FfPacket packet = new FfPacket()) {
+            packet.setup(new byte[1]);
+            return true;
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
     @Override
     public void close() {
         if (handle == 0) return;
@@ -76,6 +98,8 @@ public final class FfPacket implements AutoCloseable {
     private static native void nInfo(long handle, long[] out);
 
     private static native void nData(long handle, byte[] out);
+
+    private static native void nSetup(long handle, byte[] codecData);
 
     private static native void nFree(long handle);
 }

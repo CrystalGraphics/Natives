@@ -131,6 +131,11 @@ JNI(jlong, FfDemuxer, nOpen)(JNIEnv *env, jclass type, jobject owner, jobject wi
     d->format->pb = d->io;
     d->format->flags |= AVFMT_FLAG_CUSTOM_IO;
     d->format->max_streams = maxStreams < 1 ? 1 : maxStreams > 64 ? 64 : maxStreams;
+    /* A stream read once, as segments are: TS would otherwise probe 5 MB of it before giving a packet */
+    if (!seekable) {
+        d->format->max_analyze_duration = AV_TIME_BASE;
+        d->format->probesize = 1 << 20;
+    }
     int error = avformat_open_input(&d->format, NULL, NULL, NULL);
     if (error >= 0) {
         /* Probing decodes pictures, so each track's decoder takes the limit too */
@@ -256,6 +261,13 @@ JNI(void, FfPacket, nInfo)(JNIEnv *env, jclass type, jlong handle, jlongArray ou
 JNI(void, FfPacket, nData)(JNIEnv *env, jclass type, jlong handle, jbyteArray out) {
     AVPacket *p = PTR(AVPacket, handle);
     (*env)->SetByteArrayRegion(env, out, 0, p->size, (const jbyte *) p->data);
+}
+
+/* The codec setup that applies from this packet on: how one decoder carries on into another variant of a stream */
+JNI(void, FfPacket, nSetup)(JNIEnv *env, jclass type, jlong handle, jbyteArray setup) {
+    jsize size = (*env)->GetArrayLength(env, setup);
+    uint8_t *into = av_packet_new_side_data(PTR(AVPacket, handle), AV_PKT_DATA_NEW_EXTRADATA, size);
+    if (into) (*env)->GetByteArrayRegion(env, setup, 0, size, (jbyte *) into);
 }
 
 JNI(void, FfPacket, nFree)(JNIEnv *env, jclass type, jlong handle) {
@@ -397,7 +409,13 @@ JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index
 /* 1 taken, 0 receive first. A null packet starts the drain. */
 JNI(jint, FfDecoder, nSend)(JNIEnv *env, jclass type, jlong handle, jlong packet) {
     Decoder *d = PTR(Decoder, handle);
-    int error = avcodec_send_packet(d->context, PTR(AVPacket, packet));
+    AVPacket *p = PTR(AVPacket, packet);
+    /* Another variant of a stream may count in another timescale */
+    if (p && p->time_base.num && av_cmp_q(p->time_base, d->time_base)) {
+        av_packet_rescale_ts(p, p->time_base, d->time_base);
+        p->time_base = d->time_base;
+    }
+    int error = avcodec_send_packet(d->context, p);
     if (error == AVERROR(EAGAIN)) return 0;
     /* A damaged packet costs its own frames, not the stream */
     if (error < 0 && error != AVERROR_INVALIDDATA && error != AVERROR_EOF) throw_io(env, "Decoding failed", error);
