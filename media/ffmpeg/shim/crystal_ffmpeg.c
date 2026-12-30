@@ -5,6 +5,10 @@
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
 #include <libavutil/hwcontext.h>
+#ifdef _WIN32
+#define COBJMACROS
+#include <libavutil/hwcontext_d3d11va.h>
+#endif
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
@@ -277,6 +281,26 @@ static enum AVPixelFormat on_the_gpu(AVCodecContext *context, const enum AVPixel
     return AV_PIX_FMT_NONE;
 }
 
+#ifdef _WIN32
+/* Whether the card takes this H.265 stream. A device is made for cards that decode no H.265 too, which otherwise shows
+ * at the first frame and fails the whole play. Profiles past Main and Main 10 are left to FFmpeg to try. */
+static int takes_h265(const Decoder *d, const AVCodecParameters *p) {
+    static const GUID main8 = {0x5b11d51b, 0x2f4c, 0x4452, {0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0}};
+    static const GUID main10 = {0x107af0e0, 0xef1a, 0x4d19, {0xab, 0xa8, 0x67, 0xa1, 0x63, 0x07, 0x3d, 0x13}};
+    if (p->width <= 0 || p->height <= 0
+            || (p->profile != AV_PROFILE_HEVC_MAIN && p->profile != AV_PROFILE_HEVC_MAIN_10)) return 1;
+    AVD3D11VADeviceContext *device = ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx;
+    int deep = p->profile == AV_PROFILE_HEVC_MAIN_10;
+    D3D11_VIDEO_DECODER_DESC desc = {deep ? main10 : main8, p->width, p->height, deep ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12};
+    UINT configs = 0;
+    return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(device->video_device, &desc, &configs)) && configs > 0;
+}
+#else
+static int takes_h265(const Decoder *d, const AVCodecParameters *p) {
+    return 1;
+}
+#endif
+
 static void decoder_free(Decoder *d) {
     avcodec_free_context(&d->context);
     swr_free(&d->resampler);
@@ -307,7 +331,8 @@ JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index
         int gpu_only = codec->id == AV_CODEC_ID_HEVC;
         if (hardware || gpu_only) accelerate(d, codec);
         if (gpu_only) d->context->get_format = on_the_gpu;
-        error = gpu_only && !d->context->hw_device_ctx ? AVERROR(ENOSYS) : avcodec_open2(d->context, codec, NULL);
+        int refused = gpu_only && (!d->context->hw_device_ctx || !takes_h265(d, s->codecpar));
+        error = refused ? AVERROR(ENOSYS) : avcodec_open2(d->context, codec, NULL);
     }
     if (error < 0) {
         decoder_free(d);
