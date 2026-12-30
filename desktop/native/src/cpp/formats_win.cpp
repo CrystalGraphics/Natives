@@ -151,22 +151,68 @@ std::wstring path(const std::string& uri) {
     return wide(out.data(), out.size());
 }
 
-bool readFiles(Source& from, Bytes& out) {
+void dropFiles(Source& from, std::vector<std::wstring>& files) {
     Bytes raw;
-    if (!from.data(CF_HDROP, raw)) return false;
+    if (!from.data(CF_HDROP, raw)) return;
     HGLOBAL drop = global(raw.data(), raw.size());
-    if (!drop) return false;
+    if (!drop) return;
     UINT count = DragQueryFileW((HDROP) drop, 0xFFFFFFFF, nullptr, 0);
-    std::string list;
     for (UINT i = 0; i < count; i++) {
         std::wstring file(DragQueryFileW((HDROP) drop, i, nullptr, 0), L'\0');
         if (file.empty()) continue;
         DragQueryFileW((HDROP) drop, i, &file[0], (UINT) file.size() + 1);
-        list += uri(file) + "\r\n";
+        files.push_back(file);
     }
     GlobalFree(drop);
+}
+
+/** The id list at `offset`, or null where it would run off the end: another program wrote it. */
+const ITEMIDLIST* idAt(const Bytes& bytes, size_t offset) {
+    for (size_t at = offset; at + sizeof(USHORT) <= bytes.size();) {
+        USHORT length;
+        memcpy(&length, bytes.data() + at, sizeof length);
+        if (!length) return (const ITEMIDLIST*) (bytes.data() + offset);
+        at += length;
+    }
+    return nullptr;
+}
+
+/** A CIDA: a count, then the offsets of a folder's id list and of each item's within it. */
+void shellItems(Source& from, std::vector<std::wstring>& files) {
+    Bytes raw;
+    if (!from.data(registered("Shell IDList Array"), raw) || raw.size() < sizeof(UINT)) return;
+    UINT count, offset;
+    memcpy(&count, raw.data(), sizeof count);
+    if (count >= raw.size() / sizeof(UINT) - 1) return;
+    memcpy(&offset, raw.data() + sizeof(UINT), sizeof offset);
+    const ITEMIDLIST* folder = idAt(raw, offset);
+    for (UINT i = 0; folder && i < count; i++) {
+        memcpy(&offset, raw.data() + sizeof(UINT) * (i + 2), sizeof offset);
+        const ITEMIDLIST* item = idAt(raw, offset);
+        if (!item) continue;
+        PIDLIST_ABSOLUTE whole = ILCombine((PCIDLIST_ABSOLUTE) folder, (PCUIDLIST_RELATIVE) item);
+        PWSTR path = nullptr;
+        // What is no file, as inside a zip, has no such name
+        if (whole && SUCCEEDED(SHGetNameFromIDList(whole, SIGDN_FILESYSPATH, &path))) {
+            std::wstring file = path;
+            CoTaskMemFree(path);
+            if (file.compare(0, 8, L"\\\\?\\UNC\\") == 0) file.erase(2, 6);
+            else if (file.compare(0, 4, L"\\\\?\\") == 0) file.erase(0, 4);
+            files.push_back(file);
+        }
+        ILFree(whole);
+    }
+}
+
+bool readFiles(Source& from, Bytes& out) {
+    std::vector<std::wstring> files;
+    dropFiles(from, files);
+    // Explorer lists a path of 260 characters or more here and then fails to hand the list over
+    if (files.empty()) shellItems(from, files);
+    std::string list;
+    for (size_t i = 0; i < files.size(); i++) list += uri(files[i]) + "\r\n";
     out.assign(list.begin(), list.end());
-    return count > 0;
+    return !files.empty();
 }
 
 bool writeFiles(const Bytes& list, Natives& to) {
