@@ -89,12 +89,14 @@ void drain(FfDecoder video, FfFrame frame) throws IOException {
 try (AssRenderer ass = new AssRenderer("IBM Plex Sans")) {
     ass.addFont("IBMPlexSans.ttf", fontBytes);      // add fonts before the first render
     ass.script(Files.readAllBytes(assFile));        // or header() and event() from a container's track
-    int[] box = new int[4];                         // x, y, width, height
-    long changed = ass.render(millis, 1280, 720, box, rgba);
+    ass.videoSize(1280, 720);                       // the video's own, however large it is drawn
+    int[] boxes = new int[AssRenderer.BOXES];       // the count, then x, y, width, height of each
+    long changed = ass.render(millis, 2560, 1440, boxes, rgba);
 }
 ```
 
-`rgba` is premultiplied and holds only the `box`. The system's own fonts are used on Windows; elsewhere only the
+`render` draws at any size, so subtitles stay sharp on an enlarged video. `rgba` is premultiplied and holds up to four
+rectangles that do not overlap, one after another. The system's own fonts are used on Windows; elsewhere only the
 fonts you add.
 
 ## Tests

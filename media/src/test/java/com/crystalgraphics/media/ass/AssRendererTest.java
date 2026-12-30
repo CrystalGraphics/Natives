@@ -25,12 +25,20 @@ public class AssRendererTest {
             + "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an7\\pos(10,20)\\p1}m 0 0 l 40 0 40 40 0 40\n";
 
-    private final int[] box = new int[4];
-    private final ByteBuffer out = ByteBuffer.allocateDirect(160 * 120 * 4);
+    private final int[] boxes = new int[AssRenderer.BOXES];
+    private final ByteBuffer out = ByteBuffer.allocateDirect(320 * 240 * 4);
 
-    /** RRGGBBAA at a point of the frame. */
+    /** RRGGBBAA at a point of the frame; 0 outside every rectangle. */
     private int pixel(int x, int y) {
-        return out.getInt(((y - box[1]) * box[2] + x - box[0]) * 4);
+        int at = 0;
+        for (int b = 0; b < boxes[0]; b++) {
+            int left = boxes[1 + 4 * b], top = boxes[2 + 4 * b], width = boxes[3 + 4 * b], height = boxes[4 + 4 * b];
+            if (x >= left && y >= top && x < left + width && y < top + height) {
+                return out.getInt(at + ((y - top) * width + x - left) * 4);
+            }
+            at += width * height * 4;
+        }
+        return 0;
     }
 
     /** A font file and its family: the only fonts there are where libass has no system provider, as on Linux. */
@@ -58,15 +66,41 @@ public class AssRendererTest {
     public void aScriptIsDrawnPremultipliedAndOnlyWhenItChanges() {
         try (AssRenderer ass = renderer()) {
             assertTrue(ass.script(SCRIPT.getBytes(StandardCharsets.UTF_8)));
-            assertTrue(ass.render(1500, 160, 120, box, out) > 0);
+            assertTrue(ass.render(1500, 160, 120, boxes, out) > 0);
             // The rectangle is libass's bitmaps', which are padded: it holds the square
-            assertTrue(box[0] <= 10 && box[1] <= 20 && box[0] + box[2] >= 50 && box[1] + box[3] >= 60);
-            assertTrue(box[2] < 64 && box[3] < 64);
+            assertEquals(1, boxes[0]);
+            assertTrue(boxes[1] <= 10 && boxes[2] <= 20 && boxes[1] + boxes[3] >= 50 && boxes[2] + boxes[4] >= 60);
+            assertTrue(boxes[3] < 64 && boxes[4] < 64);
             assertEquals(0xFF0000FF, pixel(30, 40));
-            assertEquals(0, pixel(box[0] + box[2] - 1, box[1]) & 0xFF);
-            assertEquals(0, ass.render(1600, 160, 120, box, out));
-            assertTrue(ass.render(3000, 160, 120, box, out) > 0);
-            assertEquals(0, box[2]);
+            assertEquals(0, pixel(boxes[1] + boxes[3] - 1, boxes[2]) & 0xFF);
+            assertEquals(0, ass.render(1600, 160, 120, boxes, out));
+            assertTrue(ass.render(3000, 160, 120, boxes, out) > 0);
+            assertEquals(0, boxes[0]);
+        }
+    }
+
+    @Test
+    public void aLargerFrameDrawsTheSameLayoutLarger() {
+        try (AssRenderer ass = renderer()) {
+            ass.script(SCRIPT.getBytes(StandardCharsets.UTF_8));
+            ass.videoSize(160, 120);
+            assertTrue(ass.render(1500, 320, 240, boxes, out) > 0);
+            assertEquals(0xFF0000FF, pixel(21, 41));
+            assertEquals(0xFF0000FF, pixel(98, 118));
+            assertEquals(0, pixel(102, 80) & 0xFF);
+        }
+    }
+
+    @Test
+    public void linesFarApartAreDrawnInRectanglesThatDoNotOverlap() {
+        try (AssRenderer ass = renderer()) {
+            ass.header(SCRIPT.substring(0, SCRIPT.indexOf("Dialogue")).getBytes(StandardCharsets.UTF_8));
+            ass.event("0,0,Default,,0,0,0,,{\\an7\\pos(0,0)\\p1}m 0 0 l 10 0 10 10 0 10".getBytes(StandardCharsets.UTF_8), 0, 1000);
+            ass.event("1,0,Default,,0,0,0,,{\\an7\\pos(0,100)\\p1}m 0 0 l 10 0 10 10 0 10".getBytes(StandardCharsets.UTF_8), 0, 1000);
+            assertTrue(ass.render(500, 160, 120, boxes, out) > 0);
+            assertEquals(2, boxes[0]);
+            assertEquals(0xFF0000FF, pixel(5, 5));
+            assertEquals(0xFF0000FF, pixel(5, 105));
         }
     }
 
@@ -74,9 +108,9 @@ public class AssRendererTest {
     public void aSmallBufferIsToldWhatItNeedsAndThenDrawn() {
         try (AssRenderer ass = renderer()) {
             ass.script(SCRIPT.getBytes(StandardCharsets.UTF_8));
-            long needed = -ass.render(1500, 160, 120, box, ByteBuffer.allocateDirect(16));
+            long needed = -ass.render(1500, 160, 120, boxes, ByteBuffer.allocateDirect(16));
             assertTrue(needed > 16);
-            assertEquals(needed, ass.render(1500, 160, 120, box, out));
+            assertEquals(needed, ass.render(1500, 160, 120, boxes, out));
         }
     }
 
@@ -87,11 +121,11 @@ public class AssRendererTest {
             byte[] packet = "0,0,Default,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 20 0 20 20 0 20".getBytes(StandardCharsets.UTF_8);
             ass.event(packet, 500, 1000);
             ass.event(packet, 500, 1000);
-            assertTrue(ass.render(700, 160, 120, box, out) > 0);
+            assertTrue(ass.render(700, 160, 120, boxes, out) > 0);
             assertEquals(0xFF0000FF, pixel(10, 10));
             ass.clear();
-            assertTrue(ass.render(700, 160, 120, box, out) > 0);
-            assertEquals(0, box[2]);
+            assertTrue(ass.render(700, 160, 120, boxes, out) > 0);
+            assertEquals(0, boxes[0]);
         }
     }
 
@@ -108,7 +142,7 @@ public class AssRendererTest {
             for (int run = 0; run < runs; run++) {
                 ass.script(damaged(script, random));
                 ass.event(damaged(tags, random), 0, 5000);
-                ass.render(random.nextInt(5000), 160, 120, box, out);
+                ass.render(random.nextInt(5000), 160, 120, boxes, out);
             }
         }
     }

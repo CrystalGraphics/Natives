@@ -6,15 +6,16 @@ import java.nio.ByteBuffer;
 
 /**
  * Draws ASS and SSA subtitles with <a href="https://github.com/libass/libass">libass</a>: one track's events in, the
- * pictures of a moment out, as one premultiplied RGBA rectangle.
+ * pictures of a moment out, as up to {@link #MOST} premultiplied RGBA rectangles.
  *
  * <pre>{@code
  * try (AssRenderer ass = new AssRenderer("IBM Plex Sans")) {
  *     ass.addFont("IBMPlexSans.ttf", bytes);          // fonts the file carries, and the fallback named above
  *     ass.header(codecPrivate);                       // a container's track, then its packets
  *     ass.event(packet, startMillis, durationMillis);
- *     int[] box = new int[4];                         // x, y, width, height
- *     long n = ass.render(millis, 1280, 720, box, pixels);
+ *     ass.videoSize(1280, 720);                       // the video's own, however large it is drawn
+ *     int[] boxes = new int[BOXES];                   // the count, then x, y, width, height of each
+ *     long n = ass.render(millis, 2560, 1440, boxes, pixels);
  * }
  * }</pre>
  *
@@ -31,6 +32,11 @@ import java.nio.ByteBuffer;
 public final class AssRenderer implements AutoCloseable {
 
     public static final NativeLibrary LIBRARY = new NativeLibrary("crystal_ass", AssRenderer.class);
+
+    /** The most rectangles one frame is drawn into. */
+    public static final int MOST = 4;
+    /** The length of the array {@link #render} fills. */
+    public static final int BOXES = 1 + 4 * MOST;
 
     private long handle;
 
@@ -66,16 +72,23 @@ public final class AssRenderer implements AutoCloseable {
     }
 
     /**
-     * The frame at {@code millis}, drawn into the start of {@code out}, a direct buffer, in rows of
-     * {@code box[2] * 4} bytes.
-     *
-     * @param box set to the rectangle's x, y, width and height within the frame; all zero where nothing shows
-     * @return 0 where nothing changed since the last call, with {@code box} and {@code out} untouched; positive where
-     *         it did; negative where {@code out} is too small, by the bytes it needs
+     * The video's own size, which blur, borders and rotations are scaled by; the size drawn at until this is called.
      */
-    public long render(long millis, int width, int height, int[] box, ByteBuffer out) {
-        if (box.length < 4 || !out.isDirect()) throw new IllegalArgumentException("a box of 4 and a direct buffer");
-        return nRender(open(), millis, width, height, box, out);
+    public void videoSize(int width, int height) {
+        nVideoSize(open(), width, height);
+    }
+
+    /**
+     * The frame at {@code millis}, drawn {@code width} by {@code height} into the start of {@code out}, a direct
+     * buffer: each rectangle's rows, {@code its width * 4} bytes each, after the rectangle before. They never overlap.
+     *
+     * @param boxes set to the count of rectangles, then each one's x, y, width and height within the frame
+     * @return 0 where nothing changed since the last call, with {@code boxes} and {@code out} untouched; positive
+     *         where it did; negative where {@code out} is too small, by the bytes it needs
+     */
+    public long render(long millis, int width, int height, int[] boxes, ByteBuffer out) {
+        if (boxes.length < BOXES || !out.isDirect()) throw new IllegalArgumentException("boxes of BOXES and a direct buffer");
+        return nRender(open(), millis, width, height, boxes, out);
     }
 
     @Override
@@ -99,6 +112,8 @@ public final class AssRenderer implements AutoCloseable {
     private static native void nEvent(long handle, byte[] data, long start, long duration);
 
     private static native boolean nScript(long handle, byte[] file);
+
+    private static native void nVideoSize(long handle, int width, int height);
 
     private static native long nRender(long handle, long time, int width, int height, int[] box, ByteBuffer out);
 
