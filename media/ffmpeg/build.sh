@@ -180,6 +180,7 @@ EOF
     local headers=win32 names=()
     [ $os = linux ] && headers=linux && names=(-Wl,-soname,libcrystal_ffmpeg.so -I"$va" -ldl)
     [ $os = darwin ] && headers=darwin && names=(-install_name @rpath/libcrystal_ffmpeg.dylib)
+    [ $os = mingw32 ] && names=("$HERE/shim/d3d_share.c")
     bin/cc -shared -O2 -s -fvisibility=hidden -fno-sanitize=undefined -Wall -Wno-unused-parameter \
         -I"$dir/out/include" -I"$HERE/../../include/jni" -I"$HERE/../../include/jni/$headers" \
         "${names[@]}" -o "$out/${prefix}crystal_ffmpeg.$suffix" "$HERE/shim/crystal_ffmpeg.c" "${link[@]}"

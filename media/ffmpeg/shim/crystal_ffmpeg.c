@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #define COBJMACROS
 #include <libavutil/hwcontext_d3d11va.h>
+#include "d3d_share.h"
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include <libavutil/hwcontext_vaapi.h>
@@ -44,6 +45,8 @@ typedef struct {
     int from_rate, from_format, rate, channels;
     AVFrame *surface;    /* where a hardware decoder's frames arrive; null for software */
     int hardware;        /* the last frame came from the GPU */
+    int shares;          /* its device is the one surfaces are split on */
+    int keep;            /* leave GPU frames in surface, for FfSurface to split */
 } Decoder;
 
 static void throw_io(JNIEnv *env, const char *what, int error) {
@@ -270,6 +273,23 @@ static void *libva(void) {
 }
 #endif
 
+#ifdef _WIN32
+static volatile int sharing;   /* set where the engine draws with a context that can take surfaces */
+
+static AVBufferRef *shared_device(void) {
+    ID3D11Device *shared = sharing ? cg_device() : NULL;
+    AVBufferRef *ref = shared ? av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA) : NULL;
+    if (!ref) return NULL;
+    AVD3D11VADeviceContext *context = ((AVHWDeviceContext *) ref->data)->hwctx;
+    ID3D11Device_AddRef(shared);
+    context->device = shared;
+    context->lock = cg_lock;
+    context->unlock = cg_unlock;
+    if (av_hwdevice_ctx_init(ref) < 0) av_buffer_unref(&ref);
+    return ref;
+}
+#endif
+
 /* A device for the first way this build can decode the codec on the GPU. Where there is none, or it cannot be made,
  * the decoder stays a software one; so does a stream the device refuses, which FFmpeg sees to itself. */
 static void accelerate(Decoder *d, const AVCodec *codec) {
@@ -281,7 +301,11 @@ static void accelerate(Decoder *d, const AVCodec *codec) {
         if (config->device_type == AV_HWDEVICE_TYPE_VAAPI && !libva()) continue;
 #endif
         AVBufferRef *device = NULL;
-        if (av_hwdevice_ctx_create(&device, config->device_type, NULL, NULL, 0) < 0) continue;
+#ifdef _WIN32
+        if (config->device_type == AV_HWDEVICE_TYPE_D3D11VA) device = shared_device();
+        d->shares = device != NULL;
+#endif
+        if (!device && av_hwdevice_ctx_create(&device, config->device_type, NULL, NULL, 0) < 0) continue;
         d->surface = av_frame_alloc();
         if (d->surface) d->context->hw_device_ctx = device;
         else av_buffer_unref(&device);
@@ -390,6 +414,12 @@ JNI(jint, FfDecoder, nReceive)(JNIEnv *env, jclass type, jlong handle, jlong fra
         d->hardware = held && held->flags & AV_PIX_FMT_FLAG_HWACCEL;
         if (!d->hardware) {
             av_frame_move_ref(into, got);
+        } else if (d->keep && d->shares && got->format == AV_PIX_FMT_D3D11) {
+            /* Its facts only: got keeps the picture until it is shared */
+            error = av_frame_copy_props(into, got);
+            into->format = ((AVHWFramesContext *) got->hw_frames_ctx->data)->sw_format;
+            into->width = got->width;
+            into->height = got->height;
         } else {
             /* Out of GPU memory, as NV12 or P010 */
             error = av_hwframe_transfer_data(into, got, 0);
@@ -402,6 +432,58 @@ JNI(jint, FfDecoder, nReceive)(JNIEnv *env, jclass type, jlong handle, jlong fra
     if (error == AVERROR_EOF) return -1;
     throw_io(env, "Decoding failed", error);
     return 0;
+}
+
+JNI(void, FfDecoder, nKeepOnGpu)(JNIEnv *env, jclass type, jlong handle, jboolean keep) {
+    PTR(Decoder, handle)->keep = keep;
+}
+
+/* -- surface: Windows only, and 0 or false elsewhere ---------------------------------------------------------------- */
+
+JNI(void, FfSurface, nSharing)(JNIEnv *env, jclass type, jboolean on) {
+#ifdef _WIN32
+    sharing = on;
+#endif
+}
+
+/* The held frame split into the surface given, or a new one for 0. 0 where there is no GPU frame held or it cannot be. */
+JNI(jlong, FfSurface, nShare)(JNIEnv *env, jclass type, jlong decoder, jlong surface) {
+#ifdef _WIN32
+    Decoder *d = PTR(Decoder, decoder);
+    AVFrame *f = d->surface;
+    if (!d->shares || !f || f->format != AV_PIX_FMT_D3D11) return 0;
+    enum AVPixelFormat format = ((AVHWFramesContext *) f->hw_frames_ctx->data)->sw_format;
+    CgSurface *s = PTR(CgSurface, surface);
+    int done = (format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_P010)
+            && cg_surface_split(&s, (ID3D11Texture2D *) f->data[0], (UINT) (intptr_t) f->data[1], f->width, f->height,
+                                format == AV_PIX_FMT_P010);
+    av_frame_unref(f);
+    return done ? HANDLE(s) : 0;
+#else
+    return 0;
+#endif
+}
+
+JNI(jboolean, FfSurface, nRead)(JNIEnv *env, jclass type, jlong surface, jobject into, jint capacity) {
+#ifdef _WIN32
+    return cg_surface_read(PTR(CgSurface, surface), (*env)->GetDirectBufferAddress(env, into), capacity);
+#else
+    return 0;
+#endif
+}
+
+JNI(jboolean, FfSurface, nCopy)(JNIEnv *env, jclass type, jlong surface, jint luma, jint chroma) {
+#ifdef _WIN32
+    return cg_surface_copy(PTR(CgSurface, surface), luma, chroma);
+#else
+    return 0;
+#endif
+}
+
+JNI(void, FfSurface, nFree)(JNIEnv *env, jclass type, jlong surface) {
+#ifdef _WIN32
+    cg_surface_free(PTR(CgSurface, surface));
+#endif
 }
 
 /* After a seek */
@@ -505,12 +587,12 @@ JNI(void, FfFrame, nInfo)(JNIEnv *env, jclass type, jlong handle, jlong decoder,
         log2h = desc->log2_chroma_h;
         alpha = (desc->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
     }
-    jlong info[18] = {
+    jlong info[19] = {
         micros(f->best_effort_timestamp, d->time_base), micros(f->duration, d->time_base), f->width, f->height,
         l.planes, l.bytes, bits, semi, log2w, log2h, alpha, f->colorspace, f->color_range == AVCOL_RANGE_JPEG
             || (desc && !strncmp(desc->name, "yuvj", 4)), f->color_primaries, f->color_trc, f->chroma_location,
-        f->nb_samples, (f->flags & AV_FRAME_FLAG_INTERLACED) != 0};
-    (*env)->SetLongArrayRegion(env, out, 0, 18, info);
+        f->nb_samples, (f->flags & AV_FRAME_FLAG_INTERLACED) != 0, f->width > 0 && !f->data[0]};
+    (*env)->SetLongArrayRegion(env, out, 0, 19, info);
 }
 
 JNI(jstring, FfFrame, nPixelFormat)(JNIEnv *env, jclass type, jlong handle) {

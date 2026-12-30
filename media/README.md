@@ -21,6 +21,16 @@ This module decodes. Playing a file on screen, with sound, seeking and controls,
 H.265 decodes through D3D11VA on Windows, VA-API on Linux and VideoToolbox on macOS, and not at all where that cannot:
 opening it throws. On Windows, H.264 and VP9 can decode on the GPU too. Everything else decodes on the CPU.
 
+On Windows a GPU-decoded picture can also stay on the card (`FfSurface`): `shim/d3d_share.c` splits it into its planes
+in Direct3D and shares them with OpenGL through `WGL_NV_DX_interop2`.
+
+```java
+FfSurface.sharing(true);                 // before opening the decoder, and only where OpenGL draws
+decoder.keepOnGpu(true);
+FfSurface surface = new FfSurface();
+if (frame.onGpu() && surface.take(decoder)) surface.copy(lumaTexture, chromaTexture);   // on the GL thread
+```
+
 libva is loaded at run time (`shim/va_load.c`), so Linux needs it only to play H.265. The macOS libraries are built on
 a Mac; the rest on Linux.
 

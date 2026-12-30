@@ -23,7 +23,7 @@ import java.nio.ByteBuffer;
  */
 public final class FfFrame implements AutoCloseable {
 
-    private final long[] info = new long[18];
+    private final long[] info = new long[19];
     private long handle;
 
     public FfFrame() {
@@ -55,6 +55,11 @@ public final class FfFrame implements AutoCloseable {
 
     public int planes() {
         return (int) info[4];
+    }
+
+    /** The picture stayed on the card ({@link FfDecoder#keepOnGpu}): {@link FfSurface#take} has it, not {@link #copy}. */
+    public boolean onGpu() {
+        return info[18] != 0;
     }
 
     /** What {@link #copy} writes. */
@@ -141,6 +146,7 @@ public final class FfFrame implements AutoCloseable {
      * @param into a direct buffer of at least {@link #bytes()}
      */
     public void copy(ByteBuffer into) {
+        if (onGpu()) throw new IllegalStateException("The picture is on the card: an FfSurface takes it");
         if (planes() == 0) throw new IllegalStateException("No picture to copy: " + pixelFormat());
         if (!into.isDirect() || into.isReadOnly()) throw new IllegalArgumentException("The buffer must be direct and writable");
         if (into.capacity() < bytes()) throw new IllegalArgumentException("The buffer holds " + into.capacity() + " of " + bytes());

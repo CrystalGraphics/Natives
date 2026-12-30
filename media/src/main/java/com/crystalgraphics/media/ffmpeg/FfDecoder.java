@@ -26,7 +26,7 @@ public final class FfDecoder implements AutoCloseable {
 
     private final int channels;
     private long handle;
-    private boolean drained;
+    private boolean drained, keeping;
 
     private FfDecoder(long handle, int channels) {
         this.handle = handle;
@@ -54,6 +54,17 @@ public final class FfDecoder implements AutoCloseable {
     /** Whether the last frame received was decoded by the GPU. */
     public boolean hardware() {
         return nHardware(handle());
+    }
+
+    /**
+     * Leaves pictures the GPU decoded on it, where {@link FfSurface#sharing} was on when this opened: the frame received
+     * then says what the picture is and holds no bytes, and {@link FfSurface#take} takes it before the next receive.
+     */
+    public void keepOnGpu(boolean keep) {
+        // Only on a change: nothing calls into a library built before there were surfaces
+        if (keep == keeping) return;
+        keeping = keep;
+        nKeepOnGpu(handle(), keep);
     }
 
     /** Sound comes out resampled to {@code sampleRate}, mixed to {@code channels}. */
@@ -111,7 +122,7 @@ public final class FfDecoder implements AutoCloseable {
         return nSamples(handle(), frame == null ? 0 : frame.handle(), pcm, pcm.capacity() / (channels * 4));
     }
 
-    private long handle() {
+    long handle() {
         if (handle == 0) throw new IllegalStateException("The decoder is closed");
         return handle;
     }
@@ -135,6 +146,8 @@ public final class FfDecoder implements AutoCloseable {
     private static native void nFlush(long handle);
 
     private static native void nHurry(long handle, boolean hurry);
+
+    private static native void nKeepOnGpu(long handle, boolean keep);
 
     private static native int nSamples(long handle, long frame, ByteBuffer pcm, int capacity) throws IOException;
 
