@@ -42,8 +42,9 @@ public final class FfDecoder implements AutoCloseable {
     }
 
     /**
-     * @param hardware decode on the GPU where the platform and the stream allow (H.264 and VP9 by D3D11 on Windows),
-     *                 in software where not. Frames arrive in memory either way; {@link #hardware()} says which.
+     * @param hardware decode on the GPU where the platform and the stream allow (H.264 and VP9 on Windows),
+     *                 in software where not. H.265 ignores it: only the OS decodes it, and opening throws where it cannot.
+     *                 Frames arrive in memory either way; {@link #hardware()} says which.
      */
     public static FfDecoder video(FfDemuxer file, FfStream stream, int threads, long maxPixels, boolean hardware)
             throws IOException {

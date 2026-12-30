@@ -8,6 +8,9 @@
 #ifdef _WIN32
 #define COBJMACROS
 #include <libavutil/hwcontext_d3d11va.h>
+#elif defined(__linux__)
+#include <dlfcn.h>
+#include <libavutil/hwcontext_vaapi.h>
 #endif
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
@@ -259,12 +262,24 @@ JNI(void, FfPacket, nFree)(JNIEnv *env, jclass type, jlong handle) {
 
 /* -- decoder ------------------------------------------------------------------------------------------------------- */
 
+#ifdef __linux__
+static void *libva(void) {
+    static void *handle;
+    if (!handle) handle = dlopen("libva-drm.so.2", RTLD_NOW);
+    return handle;
+}
+#endif
+
 /* A device for the first way this build can decode the codec on the GPU. Where there is none, or it cannot be made,
  * the decoder stays a software one; so does a stream the device refuses, which FFmpeg sees to itself. */
 static void accelerate(Decoder *d, const AVCodec *codec) {
     const AVCodecHWConfig *config;
     for (int i = 0; (config = avcodec_get_hw_config(codec, i)) != NULL; i++) {
         if (!(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) continue;
+#ifdef __linux__
+        /* va_load.c's calls go nowhere without it */
+        if (config->device_type == AV_HWDEVICE_TYPE_VAAPI && !libva()) continue;
+#endif
         AVBufferRef *device = NULL;
         if (av_hwdevice_ctx_create(&device, config->device_type, NULL, NULL, 0) < 0) continue;
         d->surface = av_frame_alloc();
@@ -277,29 +292,42 @@ static void accelerate(Decoder *d, const AVCodec *codec) {
 /* H.265 takes a GPU surface or nothing: FFmpeg would otherwise decode it in software where the device refuses. */
 static enum AVPixelFormat on_the_gpu(AVCodecContext *context, const enum AVPixelFormat *formats) {
     for (int i = 0; formats[i] != AV_PIX_FMT_NONE; i++)
-        if (formats[i] == AV_PIX_FMT_D3D11) return formats[i];
+        if (formats[i] == AV_PIX_FMT_D3D11 || formats[i] == AV_PIX_FMT_VAAPI || formats[i] == AV_PIX_FMT_VIDEOTOOLBOX) {
+            return formats[i];
+        }
     return AV_PIX_FMT_NONE;
 }
 
-#ifdef _WIN32
 /* Whether the card takes this H.265 stream. A device is made for cards that decode no H.265 too, which otherwise shows
- * at the first frame and fails the whole play. Profiles past Main and Main 10 are left to FFmpeg to try. */
+ * at the first frame and fails the whole play. Profiles past Main and Main 10 are left to FFmpeg to try, as is macOS,
+ * whose VideoToolbox decodes in software where no hardware does. */
 static int takes_h265(const Decoder *d, const AVCodecParameters *p) {
-    static const GUID main8 = {0x5b11d51b, 0x2f4c, 0x4452, {0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0}};
-    static const GUID main10 = {0x107af0e0, 0xef1a, 0x4d19, {0xab, 0xa8, 0x67, 0xa1, 0x63, 0x07, 0x3d, 0x13}};
     if (p->width <= 0 || p->height <= 0
             || (p->profile != AV_PROFILE_HEVC_MAIN && p->profile != AV_PROFILE_HEVC_MAIN_10)) return 1;
-    AVD3D11VADeviceContext *device = ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx;
     int deep = p->profile == AV_PROFILE_HEVC_MAIN_10;
+    void *context = ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx;
+#ifdef _WIN32
+    static const GUID main8 = {0x5b11d51b, 0x2f4c, 0x4452, {0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0}};
+    static const GUID main10 = {0x107af0e0, 0xef1a, 0x4d19, {0xab, 0xa8, 0x67, 0xa1, 0x63, 0x07, 0x3d, 0x13}};
+    AVD3D11VADeviceContext *device = context;
     D3D11_VIDEO_DECODER_DESC desc = {deep ? main10 : main8, p->width, p->height, deep ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12};
     UINT configs = 0;
     return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(device->video_device, &desc, &configs)) && configs > 0;
-}
+#elif defined(__linux__)
+    VADisplay display = ((AVVAAPIDeviceContext *) context)->display;
+    int (*most)(VADisplay) = (int (*)(VADisplay)) dlsym(libva(), "vaMaxNumEntrypoints");
+    VAStatus (*query)(VADisplay, VAProfile, VAEntrypoint *, int *) =
+            (VAStatus (*)(VADisplay, VAProfile, VAEntrypoint *, int *)) dlsym(libva(), "vaQueryConfigEntrypoints");
+    if (!most || !query) return 1;
+    VAEntrypoint points[most(display)];
+    int count = 0;
+    if (query(display, deep ? VAProfileHEVCMain10 : VAProfileHEVCMain, points, &count) != VA_STATUS_SUCCESS) return 0;
+    for (int i = 0; i < count; i++) if (points[i] == VAEntrypointVLD) return 1;
+    return 0;
 #else
-static int takes_h265(const Decoder *d, const AVCodecParameters *p) {
     return 1;
-}
 #endif
+}
 
 static void decoder_free(Decoder *d) {
     avcodec_free_context(&d->context);

@@ -52,29 +52,32 @@ public class FfmpegTest {
         }
     }
 
-    /** How many frames, and their mean luma. */
-    /** Built for Windows alone, and there the GPU's or nothing: software decoding of it is not asked for. */
+    /**
+     * The OS's H.265 or nothing: a machine without it refuses at open. {@code CRYSTAL_H265_REQUIRED=1} fails such a
+     * refusal, for a machine known to decode it.
+     */
     @Test
-    public void h265DecodesOnTheGpuOnly() throws IOException {
-        try (FfDemuxer file = open("hevc.mp4")) {
-            FfStream video = stream(file, FfStream.Type.VIDEO);
-            if (!System.getProperty("os.name").startsWith("Windows")) {
-                assertFalse(video.decodable());
-                return;
+    public void h265DecodesByTheOsOnly() throws IOException {
+        for (String name : new String[] {"hevc.mp4", "hevc10.mp4"}) {
+            try (FfDemuxer file = open(name)) {
+                FfStream video = stream(file, FfStream.Type.VIDEO);
+                assertTrue(video.decodable());
+                try {
+                    FfDecoder.video(file, video, 2, 4096 * 4096, false).close();
+                } catch (IOException refused) {
+                    if ("1".equals(System.getenv("CRYSTAL_H265_REQUIRED"))) throw refused;
+                    System.out.println(name + ": no H.265 here, so it does not play: " + refused.getMessage());
+                    continue;
+                }
             }
-            assertTrue(video.decodable());
-            FfDecoder probe;
-            try {
-                probe = FfDecoder.video(file, video, 2, 4096 * 4096, false);
-            } catch (IOException noDevice) {
-                System.out.println("H.265: no video device here, so it does not play: " + noDevice.getMessage());
-                return;
-            }
-            probe.close();
+            double[] got = luma(name, true);
+            assertEquals(name + " frames", 10, got[0], 0);
+            // FFmpeg's own decoder's figure for the 8-bit clip; 10 bits are two bytes a sample, which this does not read
+            if (name.equals("hevc.mp4")) assertEquals(120.1, got[1], 2);
         }
-        assertEquals(10, luma("hevc.mp4", true)[0], 0);
     }
 
+    /** How many frames, and their mean luma. */
     private double[] luma(String name, boolean hardware) throws IOException {
         try (FfDemuxer file = open(name);
              FfDecoder video = FfDecoder.video(file, stream(file, FfStream.Type.VIDEO), 2, 4096 * 4096, hardware);

@@ -17,15 +17,19 @@ import java.util.Random;
 /**
  * Damaged files must fail with an {@link IOException} or play what they can, never crash. {@code FFMPEG_FUZZ} sets
  * the cases per fixture; a crash leaves the file that did it in {@code build/fuzz-last.bin}.
+ *
+ * <p>H.265 is demuxed but not decoded: only the GPU decodes it, and a damaged stream can take a video driver down with
+ * the machine (it did, over WSL's). {@code FFMPEG_FUZZ_GPU=1} decodes it too.</p>
  */
 public class FfmpegFuzzTest {
 
     private static final String[] FIXTURES = {
             "h264-aac.mp4", "h264-flac.mkv", "h264-mp3.mov", "vp9-opus.webm", "av1-opus.mkv", "vp8-vorbis.webm", "subs.mkv",
             "aac.m4a", "mp3.mp3", "flac.flac", "opus.ogg", "vorbis.ogg", "pcm16.wav", "pcmf32.wav", "cue.srt", "cue.vtt",
-            "ac3.mp4", "eac3.mkv", "hevc.mp4", "h264-aac.ts", "ass.mkv",
+            "ac3.mp4", "eac3.mkv", "hevc.mp4", "hevc10.mp4", "h264-aac.ts", "ass.mkv",
     };
     private static final int MOST_PACKETS = 400;
+    private static final boolean GPU = "1".equals(System.getenv("FFMPEG_FUZZ_GPU"));
 
     @Test(timeout = 3_600_000)
     public void damagedFilesDoNotCrash() throws IOException {
@@ -101,7 +105,7 @@ public class FfmpegFuzzTest {
             boolean[] sounds = new boolean[decoders.length];
             try {
                 for (FfStream stream : demuxer.streams()) {
-                    if (!stream.decodable()) continue;
+                    if (!stream.decodable() || (!GPU && stream.codec().equals("hevc"))) continue;
                     try {
                         if (stream.type() == FfStream.Type.VIDEO) {
                             decoders[stream.index()] = FfDecoder.video(demuxer, stream, 2, 1 << 20);

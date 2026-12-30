@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds FFmpeg for the media module's five platforms with Zig, on Linux.
+# Builds FFmpeg for the media module's five platforms: Linux and Windows with Zig on Linux, macOS with Apple's clang on a
+# Mac, whose VideoToolbox headers Zig has none of.
 #
-#   ./build.sh                    every platform
+#   ./build.sh                    every platform this machine builds
 #   ./build.sh linux-x64 ...      some: linux-x64 linux-aarch64 windows-x64 macos-x64 macos-aarch64
 #
 # Needs git, make, curl, gcc, nasm and python3. Sources and objects go to $FFMPEG_WORK (~/.cache/crystal-ffmpeg);
@@ -20,8 +21,9 @@ WORK=${FFMPEG_WORK:-$HOME/.cache/crystal-ffmpeg}
 JOBS=${JOBS:-2}
 mkdir -p "$WORK"
 
+HOST=$(uname)
 ZIG=$WORK/zig-linux-x86_64-$ZIG_VERSION/zig
-if [ ! -x "$ZIG" ]; then
+if [ $HOST != Darwin ] && [ ! -x "$ZIG" ]; then
     curl -fsSL -o "$WORK/zig.tar.xz" "https://ziglang.org/download/$ZIG_VERSION/zig-linux-x86_64-$ZIG_VERSION.tar.xz"
     echo "$ZIG_SHA256  $WORK/zig.tar.xz" | sha256sum -c -
     tar -xJf "$WORK/zig.tar.xz" -C "$WORK"
@@ -32,6 +34,10 @@ fi
 [ -d "$WORK/dav1d" ] || git clone -q --depth 1 --branch $DAV1D_TAG https://code.videolan.org/videolan/dav1d.git "$WORK/dav1d"
 
 # Only what media-playback plays: no encoders, filters, programs, devices or protocols
+LIBVA_TAG=2.14.0   # old on purpose: newer headers make FFmpeg call what an older distribution's libva lacks
+[ $HOST = Darwin ] || [ -d "$WORK/libva-$LIBVA_TAG" ] \
+    || git clone -q --depth 1 --branch $LIBVA_TAG https://github.com/intel/libva.git "$WORK/libva-$LIBVA_TAG"
+
 DECODERS=h264,vp8,vp9,libdav1d,aac,aac_latm,mp3float,opus,vorbis,flac,webvtt,subrip,ac3,eac3
 DECODERS+=,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,pcm_u8,pcm_alaw,pcm_mulaw
 DEMUXERS=mov,matroska,ogg,mp3,wav,flac,webvtt,srt,mpegts
@@ -43,29 +49,31 @@ build() {
         linux-x64)     target=x86_64-linux-gnu.2.17  arch=x86_64  os=linux ;;
         linux-aarch64) target=aarch64-linux-gnu.2.17 arch=aarch64 os=linux ;;
         windows-x64)   target=x86_64-windows-gnu     arch=x86_64  os=mingw32 ;;
-        macos-x64)     target=x86_64-macos           arch=x86_64  os=darwin ;;
-        macos-aarch64) target=aarch64-macos          arch=aarch64 os=darwin ;;
+        macos-x64)     target=x86_64-apple-macos11   arch=x86_64  os=darwin ;;
+        macos-aarch64) target=arm64-apple-macos11    arch=aarch64 os=darwin ;;
         *) echo "no platform $platform" >&2; exit 1 ;;
     esac
     echo "== $platform"
-    # Decoding on the GPU: Windows only. Linux would need libva at load, macOS Apple headers Zig lacks
-    local hw=() decoders=$DECODERS parsers=$PARSERS
-    # H.265 is decoded by the GPU or not at all, so it is built only where there is one to ask
-    if [ $os = mingw32 ]; then
-        hw=(--enable-d3d11va
-            --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,hevc_d3d11va,hevc_d3d11va2)
-        decoders+=,hevc parsers+=,hevc
-    fi
+    # H.265 is decoded by the OS or not at all. H.264 and VP9 use the GPU on Windows alone
+    local hw decoders=$DECODERS,hevc parsers=$PARSERS,hevc ldflags="-s -Wl,--gc-sections"
+    case $os in
+        mingw32) hw=(--enable-d3d11va
+                     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,hevc_d3d11va,hevc_d3d11va2) ;;
+        linux) hw=(--enable-vaapi --enable-hwaccel=hevc_vaapi) ;;
+        darwin) hw=(--enable-videotoolbox --enable-hwaccel=hevc_videotoolbox) ldflags="-Wl,-dead_strip" ;;
+    esac
+    [ $os != darwin ] || [ $HOST = Darwin ] || { echo "$platform is built on a Mac" >&2; exit 1; }
     local start dir=$WORK/build/$platform
     start=$(date +%s)
     rm -rf "$dir" && mkdir -p "$dir/bin" && cd "$dir"
 
-    tool() { printf '#!/bin/sh\nexec %s %s "$@"\n' "$ZIG" "$1" > "bin/$2"; chmod +x "bin/$2"; }
-    tool ar ar
-    tool ranlib ranlib
-    tool dlltool dlltool
+    local compile=("$ZIG cc" "$ZIG c++") t
+    [ $os = darwin ] && compile=(clang clang++)
+    tool() { printf '#!/bin/sh\nexec %s "$@"\n' "$1" > "bin/$2"; chmod +x "bin/$2"; }
+    if [ $os = darwin ]; then tool ar ar; tool ranlib ranlib
+    else tool "$ZIG ar" ar; tool "$ZIG ranlib" ranlib; tool "$ZIG dlltool" dlltool; fi
     # Zig's linker refuses these flags, which configure or make hand it, and its compiler a library beside -c
-    for t in cc:cc cxx:c++; do
+    for t in cc:0 cxx:1; do
         cat > "bin/${t%%:*}" <<EOF
 #!/bin/sh
 compile=
@@ -79,7 +87,7 @@ while [ \$n -gt 0 ]; do
     *) set -- "\$@" "\$a" ;;
   esac
 done
-exec $ZIG ${t#*:} -target $target "\$@"
+exec ${compile[${t#*:}]} -target $target "\$@"
 EOF
         chmod +x "bin/${t%%:*}"
     done
@@ -96,12 +104,29 @@ EOF
             bin/dlltool -m i386:x86-64 -d dav1d.def -l libcrystal_dav1d.a
             dav1d=$dir/libcrystal_dav1d.a ;;
     esac
+    # libva's headers, and in place of the library our loader for it
+    local va=$dir/va
+    if [ $os = linux ]; then
+        mkdir -p $va/va
+        cp "$WORK/libva-$LIBVA_TAG"/va/*.h "$WORK/libva-$LIBVA_TAG"/va/drm/va_drm.h $va/va/
+        local version=() part
+        for part in MAJOR MINOR MICRO; do
+            version+=(-e "s/@VA_API_${part}_VERSION@/$(sed -n "s/^m4_define(\[va_api_${part,,}_version\], \[\([0-9]*\)\])/\1/p" "$WORK/libva-$LIBVA_TAG/configure.ac")/g")
+        done
+        sed "${version[@]}" -e 's/@VA_API_VERSION@/1.14.0/g' "$WORK/libva-$LIBVA_TAG/va/va_version.h.in" > $va/va/va_version.h
+        bin/cc -c -O2 -fPIC -o va_load.o "$HERE/shim/va_load.c"
+        bin/ar rcs libva_load.a va_load.o
+    fi
     cat > bin/pkg-config <<EOF
 #!/bin/sh
 case " \$* " in
-  *" --modversion "*) echo $DAV1D_TAG ;;
-  *" --cflags "*) echo -I$WORK/dav1d/include ;;
-  *" --libs "*) echo $dav1d ;;
+  *libva*) cflags=-I$va libs="$dir/libva_load.a -ldl" version=1.14.0 ;;
+  *) cflags=-I$WORK/dav1d/include libs=$dav1d version=$DAV1D_TAG ;;
+esac
+case " \$* " in
+  *" --modversion "*) echo \$version ;;
+  *" --cflags "*) echo \$cflags ;;
+  *" --libs "*) echo \$libs ;;
 esac
 exit 0
 EOF
@@ -110,7 +135,7 @@ EOF
     "$WORK/FFmpeg/configure" --prefix="$dir/out" --enable-cross-compile --arch=$arch --target-os=$os \
         --cc="$dir/bin/cc" --cxx="$dir/bin/cxx" --ar="$dir/bin/ar" --ranlib="$dir/bin/ranlib" \
         --pkg-config="$dir/bin/pkg-config" --host-cc=gcc --nm=nm --strip=true --build-suffix=_crystal \
-        --extra-cflags="-ffunction-sections -fdata-sections" --extra-ldflags="-s -Wl,--gc-sections" \
+        --extra-cflags="-ffunction-sections -fdata-sections" --extra-ldflags="$ldflags" \
         --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect \
         --disable-everything --disable-network --disable-avdevice --disable-avfilter --disable-swscale \
         --enable-swresample --enable-protocol= --enable-libdav1d \
@@ -119,17 +144,17 @@ EOF
     grep -E '^(standalone assembly|x86 assembler|NEON enabled|threading|License)' configure.out
 
     # Zig's glibc has no sys/sysctl.h
-    [ $os = linux ] && sed -i 's/^#define HAVE_SYSCTL 1/#define HAVE_SYSCTL 0/' config.h
+    [ $os = linux ] && sed -i.bak 's/^#define HAVE_SYSCTL 1/#define HAVE_SYSCTL 0/' config.h
     if [ $os = darwin ]; then
         # configure learns the underscore from nm, and this one cannot read Mach-O
-        sed -i 's/^#define EXTERN_PREFIX ""/#define EXTERN_PREFIX "_"/' config.h
-        sed -i 's/^EXTERN_PREFIX=$/EXTERN_PREFIX=_/' ffbuild/config.mak
+        sed -i.bak 's/^#define EXTERN_PREFIX ""/#define EXTERN_PREFIX "_"/' config.h
+        sed -i.bak 's/^EXTERN_PREFIX=$/EXTERN_PREFIX=_/' ffbuild/config.mak
         # The same underscore, as x86 and as ARM assembly take it
         [ $arch = x86_64 ] && echo '%define PREFIX' >> config.asm
-        sed -i 's/^#define EXTERN_ASM $/#define EXTERN_ASM _/' config.h
-        sed -i 's/-compatibility_version,$(LIBMAJOR) /-compatibility_version,$(LIBMAJOR).0.0 /' ffbuild/config.mak
+        sed -i.bak 's/^#define EXTERN_ASM $/#define EXTERN_ASM _/' config.h
+        sed -i.bak 's/-compatibility_version,$(LIBMAJOR) /-compatibility_version,$(LIBMAJOR).0.0 /' ffbuild/config.mak
         # Each asks for the others by the name its file has here, and finds the one already loaded, as with dav1d
-        sed -i 's|$(INSTALL_NAME_DIR)/$(SLIBNAME_WITH_MAJOR)|@rpath/$(SLIBPREF)$(FULLNAME)-$(LIBMAJOR)$(SLIBSUF)|' ffbuild/config.mak
+        sed -i.bak 's|$(INSTALL_NAME_DIR)/$(SLIBNAME_WITH_MAJOR)|@rpath/$(SLIBPREF)$(FULLNAME)-$(LIBMAJOR)$(SLIBSUF)|' ffbuild/config.mak
     fi
 
     nice -n 19 make -j"$JOBS" > make.out 2>&1 || { grep -m15 -iE 'error|undefined' make.out | cut -c1-300; exit 1; }
@@ -153,7 +178,7 @@ EOF
 
     make -s install-headers > /dev/null
     local headers=win32 names=()
-    [ $os = linux ] && headers=linux && names=(-Wl,-soname,libcrystal_ffmpeg.so)
+    [ $os = linux ] && headers=linux && names=(-Wl,-soname,libcrystal_ffmpeg.so -I"$va" -ldl)
     [ $os = darwin ] && headers=darwin && names=(-install_name @rpath/libcrystal_ffmpeg.dylib)
     bin/cc -shared -O2 -s -fvisibility=hidden -fno-sanitize=undefined -Wall -Wno-unused-parameter \
         -I"$dir/out/include" -I"$HERE/../../include/jni" -I"$HERE/../../include/jni/$headers" \
@@ -161,7 +186,7 @@ EOF
     rm -f "$out"/*.pdb "$out"/*.lib
     local file
     for file in "$out"/*crystal_ffmpeg* "$out"/*_crystal-*; do
-        echo "  ${file##*/} $(( $(stat -c %s "$file") / 1024 )) KB"
+        echo "  ${file##*/} $(( $(wc -c < "$file") / 1024 )) KB"
     done
     echo "  built in $(( $(date +%s) - start ))s"
 }
@@ -169,5 +194,7 @@ EOF
 mkdir -p "$HERE/../src/main/resources/licenses/ffmpeg"
 cp "$WORK/FFmpeg/COPYING.LGPLv2.1" "$WORK/FFmpeg/LICENSE.md" "$HERE/../src/main/resources/licenses/ffmpeg/"
 
-[ $# -gt 0 ] || set -- linux-x64 linux-aarch64 windows-x64 macos-x64 macos-aarch64
+if [ $# = 0 ]; then
+    if [ $HOST = Darwin ]; then set -- macos-x64 macos-aarch64; else set -- linux-x64 linux-aarch64 windows-x64; fi
+fi
 for platform in "$@"; do build "$platform"; done

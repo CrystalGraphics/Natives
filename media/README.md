@@ -14,11 +14,15 @@ This module decodes. Playing a file on screen, with sound, seeking and controls,
 |---|---|
 | Pictures | AVIF and JPEG XL, still and animated |
 | Containers | MP4 and MOV, Matroska and WebM, MPEG-TS, Ogg, MP3, WAV, FLAC |
-| Video | H.264, VP8, VP9, AV1; H.265 on Windows, by the GPU only |
+| Video | H.264, VP8, VP9, AV1; H.265 by the OS or the GPU only |
 | Sound | AAC, MP3, Opus, Vorbis, FLAC, AC-3, E-AC-3, PCM, A-law, µ-law |
 | Subtitles | WebVTT and SubRip by FFmpeg; ASS and SSA by libass |
 
-On Windows, H.264, VP9 and H.265 can decode on the GPU (D3D11VA). Elsewhere every codec decodes on the CPU.
+H.265 decodes through D3D11VA on Windows, VA-API on Linux and VideoToolbox on macOS, and not at all where that cannot:
+opening it throws. On Windows, H.264 and VP9 can decode on the GPU too. Everything else decodes on the CPU.
+
+libva is loaded at run time (`shim/va_load.c`), so Linux needs it only to play H.265. The macOS libraries are built on
+a Mac; the rest on Linux.
 
 ## Libraries
 
