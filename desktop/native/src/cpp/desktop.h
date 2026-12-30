@@ -48,6 +48,22 @@ int drag(const std::vector<Form>& forms, int allowed, void (*tick)(void*), void*
 /** The picture the system shows for a file, as width and height ints then RGBA rows; real reads the file itself. */
 bool icon(const std::string& path, bool real, int size, Bytes& out);
 
+/** What the system's media controls show. A duration of 0 or less has no seek bar. */
+struct MediaShowing {
+    std::string title, artist;
+    bool playing;
+    double position, duration;   // seconds
+};
+enum { MEDIA_PLAY = 1, MEDIA_PAUSE = 2, MEDIA_STOP = 3, MEDIA_SEEK = 4 };
+struct MediaPress {
+    int button;
+    double position;             // MEDIA_SEEK's
+};
+/** Shows it on the window's media controls; false where there are none. On the window's thread. */
+bool mediaShow(intptr_t window, const MediaShowing& showing);
+void mediaClear();
+bool mediaPoll(MediaPress& out);
+
 /** The system's own open dialog. Names, patterns and paths are UTF-8; patterns are {@code *.png;*.jpg}. */
 struct DialogRequest {
     std::string title, folder;

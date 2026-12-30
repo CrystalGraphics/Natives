@@ -231,6 +231,31 @@ NATIVE(jbyteArray, icon)(JNIEnv* env, jclass, jbyteArray path, jboolean real, ji
     return desktop::icon(utf8, real, size, picture) ? array(env, picture) : nullptr;
 }
 
+static std::string bytes(JNIEnv* env, jbyteArray from) {
+    std::string out(env->GetArrayLength(from), 0);
+    if (!out.empty()) env->GetByteArrayRegion(from, 0, (jsize) out.size(), (jbyte*) &out[0]);
+    return out;
+}
+
+NATIVE(jboolean, mediaShow)(JNIEnv* env, jclass, jlong window, jbyteArray title, jbyteArray artist, jboolean playing,
+        jdouble position, jdouble duration) {
+    desktop::MediaShowing showing = {bytes(env, title), bytes(env, artist), playing != 0, position, duration};
+    return desktop::mediaShow((intptr_t) window, showing);
+}
+
+NATIVE(void, mediaClear)(JNIEnv*, jclass) {
+    desktop::mediaClear();
+}
+
+NATIVE(jdoubleArray, mediaPoll)(JNIEnv* env, jclass) {
+    desktop::MediaPress press;
+    if (!desktop::mediaPoll(press)) return nullptr;
+    jdouble values[2] = {(jdouble) press.button, press.position};
+    jdoubleArray out = env->NewDoubleArray(2);
+    if (out) env->SetDoubleArrayRegion(out, 0, 2, values);
+    return out;
+}
+
 NATIVE(jboolean, dialogSupported)(JNIEnv*, jclass) {
     return desktop::dialogSupported();
 }

@@ -2,7 +2,7 @@
 
 Part of [Natives](../README.md), the native code of CrystalGraphics.
 
-**The operating system's clipboard, drag-and-drop, open dialog and file icons, for a Java program that already has a
+**The operating system's clipboard, drag-and-drop, open dialog, file icons and media controls, for a Java program that already has a
 window.** A small C++ library behind JNI (`crystal_desktop`) and its Java bindings (`com.crystalgraphics.desktop`).
 
 Window toolkits give Java very little here: GLFW copies plain text only and takes dropped files, LWJGL 2 takes
@@ -32,6 +32,7 @@ freedesktop.org's shared-mime-info and Icon Theme specifications. Each source fi
 | Dragging out to other programs | ✅ | no | ✅ |
 | File type icons | ✅ | ✅ | ✅ from the desktop's icon theme |
 | A file's own icon, as a program or shortcut has | ✅ | ✅ | no |
+| Media keys and the media card | ✅ | no | no |
 | Open dialog, for files or a folder | ✅ | ✅ opens and closes | through the XDG portal |
 
 - **✅ means its tests pass there**, on CI's machines. No test picks a file in the macOS dialog, and CI's Linux has no
@@ -91,6 +92,14 @@ DesktopIcons.Picture game = DesktopIcons.forFile("C:\\Games\\game.exe", 32);
 ```
 
 A `Picture` holds `rgba`, or `svg` from a Linux theme that draws in SVG. Linux needs no native library for icons.
+
+The media controls are the keyboard's play key and the card by the volume slider:
+
+```java
+DesktopMediaControls.show(hwnd, "Intro.mp4", "", true, 12.5, 90);   // on change, not every frame
+DesktopMediaControls.Press press = DesktopMediaControls.poll();     // once a frame; null when nothing was pressed
+DesktopMediaControls.clear();                                       // when nothing is left to control
+```
 
 ## Building
 

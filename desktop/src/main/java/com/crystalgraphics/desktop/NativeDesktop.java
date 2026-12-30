@@ -73,6 +73,14 @@ final class NativeDesktop {
 
     static native boolean testPointer(long window, int x, int y, int button);
 
+    static native boolean mediaShow(long window, byte[] title, byte[] artist, boolean playing, double position,
+                                    double duration);
+
+    static native void mediaClear();
+
+    /** A press's button and position, or null. */
+    static native double[] mediaPoll();
+
     static native boolean dialogSupported();
 
     /** The calling thread, for {@link #answerDialog}. */
