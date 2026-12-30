@@ -165,6 +165,17 @@ public class FfmpegTest {
     }
 
     @Test
+    public void anAssTracksHeaderAndAttachedFontsAreRead() throws IOException {
+        try (FfDemuxer file = open("ass.mkv")) {
+            FfStream words = stream(file, FfStream.Type.SUBTITLE), font = stream(file, FfStream.Type.ATTACHMENT);
+            assertEquals("ass", words.codec());
+            assertTrue(new String(file.codecData(words.index()), StandardCharsets.UTF_8).contains("[V4+ Styles]"));
+            assertEquals("Fake.ttf", file.tag(font.index(), "filename"));
+            assertEquals("not really a font", new String(file.codecData(font.index()), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
     public void tagsAndLanguagesAreRead() throws IOException {
         try (FfDemuxer file = open("mp3.mp3")) {
             assertEquals("Sine", file.tag("title"));

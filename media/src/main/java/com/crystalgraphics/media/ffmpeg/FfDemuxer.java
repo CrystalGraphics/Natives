@@ -96,6 +96,19 @@ public final class FfDemuxer implements AutoCloseable {
         return streams;
     }
 
+    /** What a track keeps beside its packets: an ASS track's header, an attachment's bytes. Empty where none. */
+    public byte[] codecData(int stream) {
+        checkOpen();
+        if (stream < 0 || stream >= streams.size()) throw new IndexOutOfBoundsException("No track " + stream);
+        return nExtra(handle, stream);
+    }
+
+    /** A tag of one track, such as an attachment's {@code filename}; empty where it has none. */
+    public String tag(int stream, String key) {
+        checkOpen();
+        return text(stream, key);
+    }
+
     /** A tag of the whole file, such as {@code title} or {@code artist}; empty where it has none. */
     public String tag(String key) {
         checkOpen();
@@ -155,6 +168,8 @@ public final class FfDemuxer implements AutoCloseable {
     private static native void nStream(long handle, int index, long[] out);
 
     private static native String nCodec(long handle, int index);
+
+    private static native byte[] nExtra(long handle, int index);
 
     private static native byte[] nTag(long handle, int index, String key);
 

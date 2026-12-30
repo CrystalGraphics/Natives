@@ -162,7 +162,7 @@ JNI(void, FfDemuxer, nStream)(JNIEnv *env, jclass type, jlong handle, jint index
     }
     jlong info[16] = {
         p->codec_type == AVMEDIA_TYPE_VIDEO ? 0 : p->codec_type == AVMEDIA_TYPE_AUDIO ? 1
-            : p->codec_type == AVMEDIA_TYPE_SUBTITLE ? 2 : 3,
+            : p->codec_type == AVMEDIA_TYPE_SUBTITLE ? 2 : p->codec_type == AVMEDIA_TYPE_ATTACHMENT ? 4 : 3,
         p->width, p->height, s->avg_frame_rate.num, s->avg_frame_rate.den, p->sample_rate, p->ch_layout.nb_channels,
         micros(s->duration, s->time_base), micros(s->start_time, s->time_base), s->nb_frames,
         (s->disposition & AV_DISPOSITION_DEFAULT) != 0, (s->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0,
@@ -173,6 +173,14 @@ JNI(void, FfDemuxer, nStream)(JNIEnv *env, jclass type, jlong handle, jint index
 
 JNI(jstring, FfDemuxer, nCodec)(JNIEnv *env, jclass type, jlong handle, jint index) {
     return (*env)->NewStringUTF(env, avcodec_get_name(PTR(Demuxer, handle)->format->streams[index]->codecpar->codec_id));
+}
+
+/* A stream's codec private data: an ASS track's header, an attachment's file */
+JNI(jbyteArray, FfDemuxer, nExtra)(JNIEnv *env, jclass type, jlong handle, jint index) {
+    AVCodecParameters *p = PTR(Demuxer, handle)->format->streams[index]->codecpar;
+    jbyteArray out = (*env)->NewByteArray(env, p->extradata_size);
+    if (out && p->extradata_size) (*env)->SetByteArrayRegion(env, out, 0, p->extradata_size, (const jbyte *) p->extradata);
+    return out;
 }
 
 /* A tag as bytes: what a file holds need not be valid UTF-8, which NewStringUTF requires */

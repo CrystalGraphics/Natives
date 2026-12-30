@@ -6,7 +6,8 @@ package com.crystalgraphics.media.ffmpeg;
  */
 public final class FfStream {
 
-    public enum Type { VIDEO, AUDIO, SUBTITLE, OTHER }
+    /** An attachment is a file carried whole, such as a subtitle font: see {@link FfDemuxer#codecData}. */
+    public enum Type { VIDEO, AUDIO, SUBTITLE, OTHER, ATTACHMENT }
 
     private final int index;
     private final long[] info;
