@@ -458,8 +458,9 @@ JNI(void, FfDecoder, nKeepOnGpu)(JNIEnv *env, jclass type, jlong handle, jboolea
 
 /* -- surface: Windows only, and 0 or false elsewhere ---------------------------------------------------------------- */
 
-JNI(void, FfSurface, nSharing)(JNIEnv *env, jclass type, jboolean on) {
+JNI(void, FfSurface, nSharing)(JNIEnv *env, jclass type, jboolean on, jlong adapter) {
 #ifdef _WIN32
+    if (adapter) cg_share_by_handle((uint64_t) adapter);
     sharing = on;
 #endif
 }
@@ -477,6 +478,14 @@ JNI(jlong, FfSurface, nShare)(JNIEnv *env, jclass type, jlong decoder, jlong sur
                                 format == AV_PIX_FMT_P010);
     av_frame_unref(f);
     return done ? HANDLE(s) : 0;
+#else
+    return 0;
+#endif
+}
+
+JNI(jlong, FfSurface, nHandle)(JNIEnv *env, jclass type, jlong surface, jint plane) {
+#ifdef _WIN32
+    return (jlong) (intptr_t) cg_surface_handle(PTR(CgSurface, surface), plane);
 #else
     return 0;
 #endif

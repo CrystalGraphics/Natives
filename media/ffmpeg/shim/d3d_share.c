@@ -1,9 +1,10 @@
-/* See d3d_share.h. d3d11, d3dcompiler and opengl32 are looked up at run time, so the library links none of them. */
+/* See d3d_share.h. d3d11, dxgi, d3dcompiler and opengl32 are looked up at run time, so the library links none of them. */
 #define COBJMACROS
 #define INITGUID
 #include "d3d_share.h"
 #include <d3d10.h>
 #include <d3dcompiler.h>
+#include <dxgi1_2.h>
 #include <GL/gl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,8 @@ struct CgSurface {
     ID3D11Texture2D *staging;               /* for reading back, made when first asked */
     GLuint names[2];
     HANDLE objects[2];                      /* registered on the GL thread at the first copy */
+    HANDLE handles[2];                      /* shared with Vulkan */
+    HANDLE split;                           /* set once the card has split a picture */
 };
 
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
@@ -32,6 +35,8 @@ static ID3D11Device *device;
 static ID3D11DeviceContext *context;
 static ID3D11VertexShader *vertex;
 static ID3D11PixelShader *pixels[2][2];     /* [deep][plane] */
+static uint64_t wanted;                     /* the card Vulkan draws with; 0 for OpenGL */
+static IDXGIDevice2 *signals;               /* where Vulkan takes the planes */
 
 static const char *SHADERS =
     "Texture2D<float> luma : register(t0); Texture2D<float2> chroma : register(t1);\n"
@@ -71,23 +76,48 @@ static int shaders(void) {
     return vertex != NULL;
 }
 
+static IDXGIAdapter *adapter_of(uint64_t luid) {
+    HMODULE library = LoadLibraryA("dxgi.dll");
+    HRESULT (WINAPI *create)(REFIID, void **) = library
+            ? (HRESULT (WINAPI *)(REFIID, void **)) (void *) GetProcAddress(library, "CreateDXGIFactory1") : NULL;
+    IDXGIFactory1 *factory;
+    if (!create || FAILED(create(&IID_IDXGIFactory1, (void **) &factory))) return NULL;
+    IDXGIAdapter1 *found = NULL;
+    for (UINT i = 0; SUCCEEDED(IDXGIFactory1_EnumAdapters1(factory, i, &found)); i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(found, &d)) && !memcmp(&d.AdapterLuid, &luid, sizeof luid)) break;
+        IDXGIAdapter1_Release(found);
+        found = NULL;
+    }
+    IDXGIFactory1_Release(factory);
+    return (IDXGIAdapter *) found;
+}
+
+void cg_share_by_handle(uint64_t adapter) {
+    wanted = adapter;
+}
+
 static BOOL CALLBACK make(PINIT_ONCE unused, PVOID also, PVOID *result) {
     InitializeCriticalSection(&section);
     HMODULE library = LoadLibraryA("d3d11.dll");
     PFN_D3D11_CREATE_DEVICE create = library
             ? (PFN_D3D11_CREATE_DEVICE) (void *) GetProcAddress(library, "D3D11CreateDevice") : NULL;
-    if (!create || FAILED(create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
-                                 D3D11_SDK_VERSION, &device, NULL, &context))) {
+    IDXGIAdapter *adapter = wanted ? adapter_of(wanted) : NULL;
+    if (!create || (wanted && !adapter)
+            || FAILED(create(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, NULL,
+                             D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context))) {
         device = NULL;
-        return TRUE;
     }
+    if (adapter) IDXGIAdapter_Release(adapter);
+    if (!device) return TRUE;
     /* The driver's interop touches it from the GL thread */
     ID3D10Multithread *threads;
     if (SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_ID3D10Multithread, (void **) &threads))) {
         ID3D10Multithread_SetMultithreadProtected(threads, TRUE);
         ID3D10Multithread_Release(threads);
     }
-    if (!shaders()) {
+    if (wanted) ID3D11Device_QueryInterface(device, &IID_IDXGIDevice2, (void **) &signals);
+    if (!shaders() || (wanted && !signals)) {
         ID3D11DeviceContext_Release(context);
         ID3D11Device_Release(device);
         device = NULL;
@@ -112,6 +142,9 @@ void cg_unlock(void *unused) {
 
 static void drop_textures(CgSurface *s) {
     for (int i = 0; i < 2; i++) {
+        /* Vulkan's imports hold the memory themselves */
+        if (s->handles[i]) CloseHandle(s->handles[i]);
+        s->handles[i] = NULL;
         DROP(ID3D11ShaderResourceView, s->views[i])
         DROP(ID3D11RenderTargetView, s->targets[i])
         DROP(ID3D11Texture2D, s->planes[i])
@@ -133,7 +166,8 @@ static int make_textures(CgSurface *s) {
         D3D11_TEXTURE2D_DESC p = {i ? (s->width + 1) / 2 : s->width, i ? (s->height + 1) / 2 : s->height, 1, 1,
                 i == 0 ? (s->deep ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM)
                        : (s->deep ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM),
-                {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+                {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0,
+                wanted ? D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE : 0};
         if (FAILED(ID3D11Device_CreateTexture2D(device, &p, NULL, &s->planes[i]))) return 0;
         if (FAILED(ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *) s->planes[i], NULL, &s->targets[i]))) return 0;
     }
@@ -149,6 +183,11 @@ int cg_surface_split(CgSurface **surface, ID3D11Texture2D *decoded, UINT slice, 
         s->height = height;
         s->deep = deep;
     }
+    if (wanted && !s->split && !(s->split = CreateEventA(NULL, FALSE, FALSE, NULL))) {
+        if (!*surface) free(s);
+        return 0;
+    }
+    int waits = 0;
     cg_lock(NULL);
     int made = s->source || make_textures(s);
     if (made) {
@@ -170,16 +209,36 @@ int cg_surface_split(CgSurface **surface, ID3D11Texture2D *decoded, UINT slice, 
         ID3D11ShaderResourceView *no_views[2] = {NULL, NULL};
         ID3D11DeviceContext_OMSetRenderTargets(context, 1, &no_target, NULL);
         ID3D11DeviceContext_PSSetShaderResources(context, 0, 2, no_views);
-        ID3D11DeviceContext_Flush(context);
+        /* Vulkan reads with nothing of D3D11's to wait on, so the split is waited for here, on the decoder's thread */
+        if (wanted) made = waits = SUCCEEDED(IDXGIDevice2_EnqueueSetEvent(signals, s->split));
+        else ID3D11DeviceContext_Flush(context);
     }
     cg_unlock(NULL);
+    if (waits) made = WaitForSingleObject(s->split, 1000) == WAIT_OBJECT_0;
     if (!made) {
-        drop_textures(s);
-        if (!*surface) free(s);
+        if (!*surface) {
+            drop_textures(s);
+            if (s->split) CloseHandle(s->split);
+            free(s);
+        }
         return 0;
     }
     *surface = s;
     return 1;
+}
+
+HANDLE cg_surface_handle(CgSurface *s, int plane) {
+    if (!wanted || !s->planes[plane]) return NULL;
+    cg_lock(NULL);
+    IDXGIResource1 *resource;
+    if (!s->handles[plane]
+            && SUCCEEDED(ID3D11Texture2D_QueryInterface(s->planes[plane], &IID_IDXGIResource1, (void **) &resource))) {
+        IDXGIResource1_CreateSharedHandle(resource, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, NULL,
+                                          &s->handles[plane]);
+        IDXGIResource1_Release(resource);
+    }
+    cg_unlock(NULL);
+    return s->handles[plane];
 }
 
 int cg_surface_read(CgSurface *s, uint8_t *to, size_t capacity) {
@@ -281,5 +340,6 @@ void cg_surface_free(CgSurface *s) {
     if (s->names[0]) gl.remove_names(2, s->names);
     drop_textures(s);
     cg_unlock(NULL);
+    if (s->split) CloseHandle(s->split);
     free(s);
 }

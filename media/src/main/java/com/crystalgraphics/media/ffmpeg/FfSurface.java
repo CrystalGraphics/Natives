@@ -3,15 +3,16 @@ package com.crystalgraphics.media.ffmpeg;
 import java.nio.ByteBuffer;
 
 /**
- * One decoded picture kept on the GPU as two textures, luma and interleaved chroma, that OpenGL can copy from without
- * it passing through memory. Windows (D3D11VA) only. Keep a few and reuse them.
+ * One decoded picture kept on the GPU as two textures, luma and interleaved chroma, that OpenGL can copy from and
+ * Vulkan can import without it passing through memory. Windows (D3D11VA) only. Keep a few and reuse them.
  *
  * <pre>{@code
- * FfSurface.sharing(true);                          // before the decoder opens
+ * FfSurface.sharing(true, 0);                       // before the decoder opens; Vulkan passes its card's LUID
  * decoder.keepOnGpu(true);
  * if (decoder.receive(frame)) {
  *     if (surface.take(decoder)) {
- *         surface.copy(lumaName, chromaName);       // GL thread: textures of the planes' sizes
+ *         surface.copy(lumaName, chromaName);       // OpenGL, its thread: textures of the planes' sizes
+ *         long luma = surface.handle(0);            // or Vulkan: import it, the surface closes it
  *     } else {
  *         frame.copy(pixels);                       // decoded in software
  *     }
@@ -25,6 +26,8 @@ import java.nio.ByteBuffer;
  *       {@link #read} the picture instead.</li>
  *   <li>One size: {@link #close} it and make another when the picture's changes.</li>
  *   <li>{@link #close} on the GL thread once it has been copied.</li>
+ *   <li>For Vulkan, {@link #take} returns once the picture is written. Take into the same surface again only after
+ *       the last copy from it has run.</li>
  * </ul>
  */
 public final class FfSurface implements AutoCloseable {
@@ -32,11 +35,14 @@ public final class FfSurface implements AutoCloseable {
     private static volatile boolean sharing;
     private long handle;
 
-    /** Whether decoders opened from now on can keep pictures on the GPU. Turn on only where an OpenGL context draws. */
-    public static void sharing(boolean on) {
+    /**
+     * Whether decoders opened from now on can keep pictures on the GPU: only where an OpenGL context draws, with
+     * {@code adapter} 0, or a Vulkan device, with its card's LUID. One or the other for the process.
+     */
+    public static void sharing(boolean on, long adapter) {
         if (on == sharing) return;
         Ffmpeg.load();
-        nSharing(on);
+        nSharing(on, adapter);
         sharing = on;
     }
 
@@ -45,6 +51,11 @@ public final class FfSurface implements AutoCloseable {
         long taken = nShare(decoder.handle(), handle);
         if (taken != 0) handle = taken;
         return taken != 0;
+    }
+
+    /** A plane as a D3D11 NT handle, this surface's to close; 0 where there is none. Only with an adapter shared. */
+    public long handle(int plane) {
+        return handle == 0 ? 0 : nHandle(handle, plane);
     }
 
     /** Copies the planes into these textures, on the GL thread. */
@@ -65,7 +76,9 @@ public final class FfSurface implements AutoCloseable {
         handle = 0;
     }
 
-    private static native void nSharing(boolean on);
+    private static native void nSharing(boolean on, long adapter);
+
+    private static native long nHandle(long surface, int plane);
 
     private static native long nShare(long decoder, long surface);
 
