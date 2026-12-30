@@ -76,6 +76,8 @@ final class NativeDesktop {
     static native boolean mediaShow(long window, byte[] title, byte[] artist, boolean playing, double position,
                                     double duration);
 
+    static native boolean mediaArtwork(long window, byte[] image);
+
     static native void mediaClear();
 
     /** A press's button and position, or null. */

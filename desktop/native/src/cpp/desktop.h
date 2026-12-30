@@ -61,6 +61,8 @@ struct MediaPress {
 };
 /** Shows it on the window's media controls; false where there are none. On the window's thread. */
 bool mediaShow(intptr_t window, const MediaShowing& showing);
+/** A PNG, JPEG or BMP file to show on the card, or empty for none. */
+bool mediaArtwork(intptr_t window, const std::string& image);
 void mediaClear();
 bool mediaPoll(MediaPress& out);
 

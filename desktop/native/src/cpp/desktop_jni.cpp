@@ -243,6 +243,10 @@ NATIVE(jboolean, mediaShow)(JNIEnv* env, jclass, jlong window, jbyteArray title,
     return desktop::mediaShow((intptr_t) window, showing);
 }
 
+NATIVE(jboolean, mediaArtwork)(JNIEnv* env, jclass, jlong window, jbyteArray image) {
+    return desktop::mediaArtwork((intptr_t) window, bytes(env, image));
+}
+
 NATIVE(void, mediaClear)(JNIEnv*, jclass) {
     desktop::mediaClear();
 }

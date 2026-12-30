@@ -55,6 +55,15 @@ struct IControls2 : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE add_PlaybackPositionChangeRequested(IUnknown*, EventRegistrationToken*) = 0;
 };
 
+const GUID STREAM = {0x905a0fe1, 0xbc53, 0x11df, {0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
+const GUID STREAM_REFERENCES = {0x857309dc, 0x3fbf, 0x4e7d, {0x98, 0x6f, 0xef, 0x3b, 0x1a, 0x07, 0xa9, 0x64}};
+
+struct IStreamReferences : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE CreateFromFile(IInspectable*, IInspectable**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE CreateFromUri(IInspectable*, IInspectable**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE CreateFromStream(IInspectable*, IInspectable**) = 0;
+};
+
 struct ISeekArgs : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_RequestedPlaybackPosition(TimeSpan*) = 0;
 };
@@ -200,6 +209,44 @@ void timeline(double position, double duration) {
     made->Release();
 }
 
+/** A stream reference over a copy of {@code image}, as the card's thumbnail takes one; null where Windows can't. */
+IInspectable* reference(const std::string& image) {
+    // Both synchronous, where filling a WinRT stream of its own would be an async write to wait on
+    static const auto memory = (IStream* (WINAPI*)(const BYTE*, UINT)) (void*)
+            GetProcAddress(LoadLibraryW(L"shlwapi.dll"), "SHCreateMemStream");
+    static const auto over = (HRESULT (WINAPI*)(IStream*, int, REFIID, void**)) (void*)
+            GetProcAddress(LoadLibraryW(L"shcore.dll"), "CreateRandomAccessStreamOverStream");
+    if (!memory || !over) return nullptr;
+    IStream* bytes = memory((const BYTE*) image.data(), (UINT) image.size());
+    if (!bytes) return nullptr;
+    IInspectable* stream = nullptr;
+    IInspectable* made = nullptr;
+    if (SUCCEEDED(over(bytes, 0, STREAM, (void**) &stream)) && stream) {
+        IStreamReferences* references = nullptr;
+        Text type(L"Windows.Storage.Streams.RandomAccessStreamReference");
+        if (SUCCEEDED(winrt.factory(type.value, STREAM_REFERENCES, (void**) &references)) && references) {
+            references->CreateFromStream(stream, &made);
+            references->Release();
+        }
+        stream->Release();
+    }
+    bytes->Release();
+    return made;
+}
+
+}
+
+bool mediaArtwork(intptr_t window, const std::string& image) {
+    if (!attach(window)) return false;
+    ISystemMediaTransportControlsDisplayUpdater* display = nullptr;
+    if (FAILED(controls->get_DisplayUpdater(&display)) || !display) return false;
+    IInspectable* picture = image.empty() ? nullptr : reference(image);
+    display->put_Type(ABI::Windows::Media::MediaPlaybackType_Music);
+    display->put_Thumbnail(reinterpret_cast<ABI::Windows::Storage::Streams::IRandomAccessStreamReference*>(picture));
+    display->Update();
+    display->Release();
+    if (picture) picture->Release();
+    return image.empty() || picture;
 }
 
 bool mediaShow(intptr_t window, const MediaShowing& showing) {

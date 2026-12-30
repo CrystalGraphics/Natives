@@ -4,12 +4,13 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * The system's media controls for a window: the keyboard's play/pause key, and the card by the volume slider with a
- * title and a seek bar. Windows only so far.
+ * title, a picture and a seek bar. Windows only so far.
  *
  * <p>Show what is playing, then once a frame take what was pressed:</p>
  *
  * <pre>{@code
  * DesktopMediaControls.show(hwnd, "Intro.mp4", "", true, 12.5, 90);
+ * DesktopMediaControls.artwork(hwnd, png);      // kept until changed or cleared
  * for (DesktopMediaControls.Press press; (press = DesktopMediaControls.poll()) != null; ) {
  *     if (press.button == DesktopMediaControls.PAUSE) player.pause();
  *     if (press.button == DesktopMediaControls.SEEK) player.seek(press.position);
@@ -57,6 +58,14 @@ public final class DesktopMediaControls {
                                double duration) {
         return isAvailable() && NativeDesktop.mediaShow(window, title.getBytes(StandardCharsets.UTF_8),
                 artist.getBytes(StandardCharsets.UTF_8), playing, position, duration);
+    }
+
+    /**
+     * The picture on the card: a PNG, JPEG or BMP file, or null for none. It stays as the title changes, so take it away
+     * when what plays changes.
+     */
+    public static boolean artwork(long window, byte[] image) {
+        return isAvailable() && NativeDesktop.mediaArtwork(window, image == null ? new byte[0] : image);
     }
 
     public static void clear() {
