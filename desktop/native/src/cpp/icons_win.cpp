@@ -1,11 +1,15 @@
-// File icons from the shell's image lists, the ones Explorer draws.
+// File icons as Explorer draws them: the icon source's own picture of the size asked for, else the shell's
+// image lists, which keep only a few sizes.
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <shlwapi.h>
+#include <algorithm>
 #include <cstring>
+#include <utility>
 #include "win.h"
 
 namespace desktop {
@@ -92,6 +96,143 @@ bool cornerOnly(const Bytes& picture) {
     return size[0] > 48;
 }
 
+/** One picture of an icon: the fields a .ico file and a program's icon group share. */
+struct Frame {
+    int width = 0, depth = 0;
+    uint32_t length = 0, at = 0;   // at: the offset in a .ico, the resource id in a program
+};
+
+/** The narrowest frame at least {@code size} wide, the deepest of that width; none when all are narrower. */
+bool choose(const uint8_t* entries, int count, int stride, int size, Frame& best) {
+    for (int i = 0; i < count; i++) {
+        const uint8_t* entry = entries + (size_t) i * stride;
+        Frame frame;
+        frame.width = entry[0] ? entry[0] : 256;
+        uint16_t depth, id;
+        memcpy(&depth, entry + 6, 2);
+        memcpy(&frame.length, entry + 8, 4);
+        if (stride == 16) memcpy(&frame.at, entry + 12, 4);
+        else {
+            memcpy(&id, entry + 12, 2);
+            frame.at = id;
+        }
+        frame.depth = depth;
+        if (frame.width < size) continue;
+        if (!best.width || frame.width < best.width || (frame.width == best.width
+                && std::make_pair(frame.depth, frame.length) > std::make_pair(best.depth, best.length))) {
+            best = frame;
+        }
+    }
+    return best.width != 0;
+}
+
+bool decode(const uint8_t* data, uint32_t length, int width, Bytes& out) {
+    HICON icon = CreateIconFromResourceEx(const_cast<PBYTE>(data), length, TRUE, 0x00030000, width, width,
+            LR_DEFAULTCOLOR);
+    bool done = icon && pixels(icon, out);
+    if (icon) DestroyIcon(icon);
+    return done;
+}
+
+bool fromIcoFile(const std::wstring& file, int size, Bytes& out) {
+    HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    DWORD length = GetFileSize(handle, nullptr), read = 0;
+    Bytes data;
+    if (length > 6 && length < 16u << 20) {
+        data.resize(length);
+        if (!ReadFile(handle, data.data(), length, &read, nullptr) || read != length) data.clear();
+    }
+    CloseHandle(handle);
+    if (data.empty() || data[0] || data[1] || data[2] != 1) return false;
+    int count = data[4] | data[5] << 8;
+    Frame best;
+    if (6 + (size_t) count * 16 > data.size() || !choose(data.data() + 6, count, 16, size, best)) return false;
+    if (best.at > data.size() || best.length > data.size() - best.at) return false;
+    return decode(data.data() + best.at, best.length, best.width, out);
+}
+
+const uint8_t* resource(HMODULE module, LPCWSTR name, LPCWSTR type, uint32_t& length) {
+    HRSRC found = FindResourceW(module, name, type);
+    if (!found) return nullptr;
+    length = SizeofResource(module, found);
+    HGLOBAL loaded = LoadResource(module, found);
+    return loaded ? (const uint8_t*) LockResource(loaded) : nullptr;
+}
+
+/** Finds the icon group numbered {@code left} from the file's first. */
+struct Nth {
+    int left;
+    const uint8_t* group = nullptr;
+    uint32_t length = 0;
+};
+
+BOOL CALLBACK nth(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR data) {
+    Nth& at = *(Nth*) data;
+    if (at.left--) return TRUE;
+    at.group = resource(module, name, type, at.length);
+    return FALSE;
+}
+
+/** {@code index} counts the program's icon groups from 0; negative, it is a resource id. */
+bool fromProgram(const std::wstring& file, int index, int size, Bytes& out) {
+    HMODULE module = LoadLibraryExW(file.c_str(), nullptr,
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!module) return false;
+    Nth at{index};
+    if (index < 0) at.group = resource(module, MAKEINTRESOURCEW(-index), (LPCWSTR) RT_GROUP_ICON, at.length);
+    else EnumResourceNamesW(module, (LPCWSTR) RT_GROUP_ICON, nth, (LONG_PTR) &at);
+    bool done = false;
+    Frame best;
+    if (at.group && at.length >= 6) {
+        int count = std::min<int>(at.group[4] | at.group[5] << 8, (at.length - 6) / 14);
+        uint32_t length = 0;
+        if (choose(at.group + 6, count, 14, size, best)) {
+            const uint8_t* data = resource(module, MAKEINTRESOURCEW(best.at), (LPCWSTR) RT_ICON, length);
+            done = data && decode(data, length, best.width, out);
+        }
+    }
+    FreeLibrary(module);
+    return done;
+}
+
+bool endsWith(const std::wstring& name, const wchar_t* extension) {
+    return name.size() > 4 && !_wcsicmp(name.c_str() + name.size() - 4, extension);
+}
+
+/**
+ * The file and entry holding the icon of {@code name}: the file itself for a program or an icon, else its type's
+ * registered default icon, taken only where the shell puts it at {@code cached} in its image lists too.
+ */
+bool source(const std::wstring& name, bool real, int cached, std::wstring& file, int& index) {
+    // Explorer draws these with their own first icon, though it lists them under slots of their own
+    if (real && (endsWith(name, L".exe") || endsWith(name, L".scr") || endsWith(name, L".ico"))) {
+        file = name;
+        index = 0;
+        return true;
+    }
+    size_t dot = name.rfind(L'.');
+    if (dot == std::wstring::npos) return false;
+    wchar_t found[MAX_PATH], expanded[MAX_PATH];
+    DWORD length = MAX_PATH;
+    if (FAILED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_DEFAULTICON, name.c_str() + dot, nullptr, found, &length))) {
+        return false;
+    }
+    index = PathParseIconLocationW(found);
+    DWORD filled = ExpandEnvironmentStringsW(found, expanded, MAX_PATH);
+    if (!filled || filled > MAX_PATH) return false;
+    file = expanded;
+    return Shell_GetCachedImageIndexW(file.c_str(), index, 0) == cached;
+}
+
+bool ownFrame(const std::wstring& name, bool real, int cached, int size, Bytes& out) {
+    std::wstring file;
+    int index = 0;
+    if (!source(name, real, cached, file, index)) return false;
+    if (endsWith(file, L".ico")) return fromIcoFile(file, size, out);
+    return fromProgram(file, index, size, out);
+}
+
 }
 
 bool icon(const std::string& path, bool real, int size, Bytes& out) {
@@ -103,6 +244,8 @@ bool icon(const std::string& path, bool real, int size, Bytes& out) {
     if (!SHGetFileInfoW(name.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), flags)) return false;
     if (info.hIcon) DestroyIcon(info.hIcon);
     int index = info.iIcon & 0xffffff, overlay = (info.iIcon >> 24) & 0xff;
+    // Only the image lists draw an overlay, such as a shortcut's arrow
+    if (!overlay && ownFrame(name, real, index, size, out)) return true;
     int list = size <= 16 ? SHIL_SMALL : size <= 32 ? SHIL_LARGE : size <= 48 ? SHIL_EXTRALARGE : SHIL_JUMBO;
     if (!fromList(list, index, overlay, out)) return false;
     return list != SHIL_JUMBO || !cornerOnly(out) || fromList(SHIL_EXTRALARGE, index, overlay, out);

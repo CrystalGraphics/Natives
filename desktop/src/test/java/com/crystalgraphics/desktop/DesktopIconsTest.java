@@ -40,6 +40,15 @@ public class DesktopIconsTest {
     }
 
     @Test
+    public void windowsAnswersTheSizeAnIconCarries() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        // Windows' own icon for a library has a 20 pixel frame, which its image lists do not keep
+        DesktopIcons.Picture library = DesktopIcons.forExtension("dll", 20);
+        assertEquals(20, library.width);
+        assertTrue(opaque(library) > 0);
+    }
+
+    @Test
     public void aProgramHasItsOwn() {
         boolean windows = System.getProperty("os.name").startsWith("Windows");
         String program = windows ? System.getenv("SystemRoot") + "\\explorer.exe"

@@ -81,8 +81,9 @@ new Thread(() -> {
 
 It picks files or folders, never both. macOS offers every filter's files at once.
 
-A file's icon is the one the system's file manager shows, by extension or, for a program or shortcut, by path. It can
-take milliseconds, so ask off the frame thread:
+A file's icon is the one the system's file manager shows, by extension or, for a program or shortcut, by path. On
+Windows it is read from the icon's own file at the size asked for, so art drawn by hand for 20 or 24 pixels is used;
+a Store app's icon and a shortcut's come at 16, 32, 48 or 256. It can take milliseconds, so ask off the frame thread:
 
 ```java
 DesktopIcons.Picture psd = DesktopIcons.forExtension("psd", 32);              // null where the system has none

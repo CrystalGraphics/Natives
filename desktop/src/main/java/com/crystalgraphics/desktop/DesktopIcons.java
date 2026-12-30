@@ -21,7 +21,8 @@ import java.util.Arrays;
  * }</pre>
  *
  * <ul>
- *   <li>{@code size} is the pixels wanted. The system has its own few sizes, so scale what comes back.</li>
+ *   <li>{@code size} is the pixels wanted, and what comes back may be bigger or smaller, so scale it. Windows answers
+ *       the icon's own picture of that size, or its next bigger one; macOS and Linux keep fewer sizes.</li>
  *   <li>A type the system knows nothing of answers its blank page, or null on Linux.</li>
  *   <li>It can take milliseconds, and longer on a network drive: call it off the frame thread.</li>
  *   <li>Null where {@link #isAvailable()} is false, or the system has no answer. Windows, macOS and Linux.</li>
