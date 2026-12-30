@@ -29,6 +29,23 @@ The Gradle project of the fonts module is `:freetype-msdfgen-harfbuzz-bindings`,
 All of these are built, and CI tests each. What each library does on each system is in its module's README: some
 parts of `desktop` are not written for macOS, and GPU video decoding is Windows only.
 
+## Sizes
+
+What the libraries take inside a jar (deflated), in MB, measured from the committed binaries:
+
+| | Windows x64 | Linux x64 | Linux aarch64 | macOS x64 | macOS aarch64 | All five |
+|---|---|---|---|---|---|---|
+| FFmpeg, its four and `crystal_ffmpeg` | 2.60 | 2.10 | 1.83 | 2.18 | 1.88 | 10.6 |
+| `freetype_msdfgen_harfbuzz_jni` | 1.34 | 1.40 | 1.32 | 1.47 | 1.44 | 7.0 |
+| `crystal_ass` | 0.82 | 0.86 | 0.80 | 0.86 | 0.83 | 4.2 |
+| `crystal_jxl` | 0.79 | 0.71 | 0.58 | 0.63 | 0.53 | 3.2 |
+| `crystal_dav1d` | 0.85 | 0.75 | 0.35 | 0.86 | 0.37 | 3.2 |
+| `crystal_desktop` | 0.20 | 0.17 | 0.16 | 0.22 | 0.21 | 1.0 |
+| `crystal_avif` | 0.37 | 0.12 | 0.10 | 0.11 | 0.10 | 0.8 |
+| **Total** | **7.0** | **6.1** | **5.1** | **6.3** | **5.4** | **29.9** |
+
+Unpacked they come to 12 to 17 MB a platform, 75 MB in all. Update the table when a library is rebuilt.
+
 ## Using a library
 
 Each binding loads its own library the first time it's needed, so there's nothing to set up. A library is looked for:

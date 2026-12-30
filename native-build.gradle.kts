@@ -778,6 +778,9 @@ tasks.register("buildNatives") {
                     "-o", outputFile.absolutePath
                 )
                 objects.forEach { linkCmd.add(it.absolutePath) }
+                // Symbols and debug sections are half of an ELF library; the exported names stay. Windows keeps them in
+                // the .pdb deleted below, macOS has next to none.
+                if (system == "linux") linkCmd.add("-s")
                 // The name a library that needs this one records, and the loader matches once it is loaded
                 if (sharedLibs.size > 1) {
                     // Named, or the linker names it after the first object
