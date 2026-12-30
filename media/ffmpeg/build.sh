@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Builds FFmpeg for the media module's five platforms with Zig, on Linux.
+#
+#   ./build.sh                    every platform
+#   ./build.sh linux-x64 ...      some: linux-x64 linux-aarch64 windows-x64 macos-x64 macos-aarch64
+#
+# Needs git, make, curl, gcc, nasm and python3. Sources and objects go to $FFMPEG_WORK (~/.cache/crystal-ffmpeg);
+# the libraries to ../src/main/resources/natives/<platform>/. LGPL: nothing here may turn on --enable-gpl or nonfree.
+set -euo pipefail
+
+FFMPEG_TAG=n9.1
+FFMPEG_COMMIT=74e4393595cf2b5857f0da925c4e0dd74ea306e5
+DAV1D_TAG=1.6.0
+ZIG_VERSION=0.13.0
+ZIG_SHA256=d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+NATIVES=$HERE/../src/main/resources/natives
+WORK=${FFMPEG_WORK:-$HOME/.cache/crystal-ffmpeg}
+JOBS=${JOBS:-2}
+mkdir -p "$WORK"
+
+ZIG=$WORK/zig-linux-x86_64-$ZIG_VERSION/zig
+if [ ! -x "$ZIG" ]; then
+    curl -fsSL -o "$WORK/zig.tar.xz" "https://ziglang.org/download/$ZIG_VERSION/zig-linux-x86_64-$ZIG_VERSION.tar.xz"
+    echo "$ZIG_SHA256  $WORK/zig.tar.xz" | sha256sum -c -
+    tar -xJf "$WORK/zig.tar.xz" -C "$WORK"
+fi
+
+[ -d "$WORK/FFmpeg" ] || git clone -q --depth 1 --branch $FFMPEG_TAG https://git.ffmpeg.org/ffmpeg.git "$WORK/FFmpeg"
+[ "$(git -C "$WORK/FFmpeg" rev-parse HEAD)" = "$FFMPEG_COMMIT" ] || { echo "FFmpeg is not $FFMPEG_TAG" >&2; exit 1; }
+[ -d "$WORK/dav1d" ] || git clone -q --depth 1 --branch $DAV1D_TAG https://code.videolan.org/videolan/dav1d.git "$WORK/dav1d"
+
+# Only what media-playback plays: no encoders, filters, programs, devices or protocols
+DECODERS=h264,vp8,vp9,libdav1d,aac,aac_latm,mp3float,opus,vorbis,flac,webvtt,subrip
+DECODERS+=,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,pcm_u8,pcm_alaw,pcm_mulaw
+DEMUXERS=mov,matroska,ogg,mp3,wav,flac,webvtt,srt
+PARSERS=h264,vp8,vp9,av1,aac,aac_latm,mpegaudio,opus,vorbis,flac
+
+build() {
+    local platform=$1 target arch os
+    case $platform in
+        linux-x64)     target=x86_64-linux-gnu.2.17  arch=x86_64  os=linux ;;
+        linux-aarch64) target=aarch64-linux-gnu.2.17 arch=aarch64 os=linux ;;
+        windows-x64)   target=x86_64-windows-gnu     arch=x86_64  os=mingw32 ;;
+        macos-x64)     target=x86_64-macos           arch=x86_64  os=darwin ;;
+        macos-aarch64) target=aarch64-macos          arch=aarch64 os=darwin ;;
+        *) echo "no platform $platform" >&2; exit 1 ;;
+    esac
+    echo "== $platform"
+    local start dir=$WORK/build/$platform
+    start=$(date +%s)
+    rm -rf "$dir" && mkdir -p "$dir/bin" && cd "$dir"
+
+    tool() { printf '#!/bin/sh\nexec %s %s "$@"\n' "$ZIG" "$1" > "bin/$2"; chmod +x "bin/$2"; }
+    tool ar ar
+    tool ranlib ranlib
+    tool dlltool dlltool
+    # Zig's linker refuses these flags, which configure or make hand it, and its compiler a library beside -c
+    for t in cc:cc cxx:c++; do
+        cat > "bin/${t%%:*}" <<EOF
+#!/bin/sh
+compile=
+for a; do [ "\$a" = -c ] && compile=1; done
+n=\$#
+while [ \$n -gt 0 ]; do
+  a=\$1; shift; n=\$((n-1))
+  case \$a in
+    -Wl,--pic-executable*|-Wl,-dynamic,*|*--disable-auto-image-base|*-single_module) ;;
+    *.a) [ -n "\$compile" ] || set -- "\$@" "\$a" ;;
+    *) set -- "\$@" "\$a" ;;
+  esac
+done
+exec $ZIG ${t#*:} -target $target "\$@"
+EOF
+        chmod +x "bin/${t%%:*}"
+    done
+
+    # dav1d is the media module's own library, shipped already: FFmpeg links it rather than building another
+    local dav1d
+    case $os in
+        linux) dav1d=$NATIVES/$platform/libcrystal_dav1d.so ;;
+        darwin) dav1d=$NATIVES/$platform/libcrystal_dav1d.dylib ;;
+        mingw32)
+            # An import library for the DLL, from the names its headers declare
+            { echo "LIBRARY crystal_dav1d.dll"; echo EXPORTS
+              grep -ho 'dav1d_[a-z0-9_]*(' "$WORK"/dav1d/include/dav1d/*.h | tr -d '(' | sort -u; } > dav1d.def
+            bin/dlltool -m i386:x86-64 -d dav1d.def -l libcrystal_dav1d.a
+            dav1d=$dir/libcrystal_dav1d.a ;;
+    esac
+    cat > bin/pkg-config <<EOF
+#!/bin/sh
+case " \$* " in
+  *" --modversion "*) echo $DAV1D_TAG ;;
+  *" --cflags "*) echo -I$WORK/dav1d/include ;;
+  *" --libs "*) echo $dav1d ;;
+esac
+exit 0
+EOF
+    chmod +x bin/pkg-config
+
+    local extra=()
+    [ $os = darwin ] && extra+=(--install-name-dir=@loader_path)
+    "$WORK/FFmpeg/configure" --prefix="$dir/out" --enable-cross-compile --arch=$arch --target-os=$os \
+        --cc="$dir/bin/cc" --cxx="$dir/bin/cxx" --ar="$dir/bin/ar" --ranlib="$dir/bin/ranlib" \
+        --pkg-config="$dir/bin/pkg-config" --host-cc=gcc --nm=nm --strip=true --build-suffix=_crystal \
+        --extra-cflags="-ffunction-sections -fdata-sections" --extra-ldflags="-s -Wl,--gc-sections" \
+        --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect \
+        --disable-everything --disable-network --disable-avdevice --disable-avfilter --disable-swscale \
+        --enable-swresample --enable-protocol= --enable-libdav1d \
+        --enable-decoder=$DECODERS --enable-demuxer=$DEMUXERS --enable-parser=$PARSERS "${extra[@]}" \
+        > configure.out 2>&1 || { tail -30 configure.out; tail -30 ffbuild/config.log; exit 1; }
+    grep -E '^(standalone assembly|x86 assembler|NEON enabled|threading|License)' configure.out
+
+    # Zig's glibc has no sys/sysctl.h
+    [ $os = linux ] && sed -i 's/^#define HAVE_SYSCTL 1/#define HAVE_SYSCTL 0/' config.h
+    if [ $os = darwin ]; then
+        # configure learns the underscore from nm, and this one cannot read Mach-O
+        sed -i 's/^#define EXTERN_PREFIX ""/#define EXTERN_PREFIX "_"/' config.h
+        sed -i 's/^EXTERN_PREFIX=$/EXTERN_PREFIX=_/' ffbuild/config.mak
+        # The same underscore, as x86 and as ARM assembly take it
+        [ $arch = x86_64 ] && echo '%define PREFIX' >> config.asm
+        sed -i 's/^#define EXTERN_ASM $/#define EXTERN_ASM _/' config.h
+        sed -i 's/-compatibility_version,$(LIBMAJOR) /-compatibility_version,$(LIBMAJOR).0.0 /' ffbuild/config.mak
+    fi
+
+    nice -n 19 make -j"$JOBS" > make.out 2>&1 || { grep -m15 -iE 'error|undefined' make.out | cut -c1-300; exit 1; }
+
+    # Named as NativeLibrary looks for them; what each calls the others is inside it, so the file's name is free
+    local out=$NATIVES/$platform prefix=lib suffix=so
+    [ $os = darwin ] && suffix=dylib
+    [ $os = mingw32 ] && prefix= suffix=dll
+    mkdir -p "$out"
+    local lib link=()
+    for lib in avutil:61 swresample:7 avcodec:63 avformat:63; do
+        local name=${lib%:*} major=${lib#*:} built
+        case $os in
+            linux) built=lib$name/lib${name}_crystal.so.$major ;;
+            darwin) built=lib$name/lib${name}_crystal.$major.dylib ;;
+            mingw32) built=lib$name/${name}_crystal-$major.dll ;;
+        esac
+        cp -L "$built" "$out/$prefix${name}_crystal-$major.$suffix"
+        if [ $os = mingw32 ]; then link+=("$dir/lib$name/lib${name}_crystal.dll.a"); else link+=("$dir/$built"); fi
+    done
+
+    make -s install-headers > /dev/null
+    local headers=win32 names=()
+    [ $os = linux ] && headers=linux && names=(-Wl,-soname,libcrystal_ffmpeg.so)
+    [ $os = darwin ] && headers=darwin && names=(-install_name @rpath/libcrystal_ffmpeg.dylib)
+    bin/cc -shared -O2 -s -fvisibility=hidden -fno-sanitize=undefined -Wall -Wno-unused-parameter \
+        -I"$dir/out/include" -I"$HERE/../../include/jni" -I"$HERE/../../include/jni/$headers" \
+        "${names[@]}" -o "$out/${prefix}crystal_ffmpeg.$suffix" "$HERE/shim/crystal_ffmpeg.c" "${link[@]}"
+    rm -f "$out"/*.pdb "$out"/*.lib
+    local file
+    for file in "$out"/*crystal_ffmpeg* "$out"/*_crystal-*; do
+        echo "  ${file##*/} $(( $(stat -c %s "$file") / 1024 )) KB"
+    done
+    echo "  built in $(( $(date +%s) - start ))s"
+}
+
+mkdir -p "$HERE/../src/main/resources/licenses/ffmpeg"
+cp "$WORK/FFmpeg/COPYING.LGPLv2.1" "$WORK/FFmpeg/LICENSE.md" "$HERE/../src/main/resources/licenses/ffmpeg/"
+
+[ $# -gt 0 ] || set -- linux-x64 linux-aarch64 windows-x64 macos-x64 macos-aarch64
+for platform in "$@"; do build "$platform"; done

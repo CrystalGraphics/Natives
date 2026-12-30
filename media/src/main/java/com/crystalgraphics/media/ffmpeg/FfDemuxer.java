@@ -1,0 +1,157 @@
+package com.crystalgraphics.media.ffmpeg;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * An open media file: its tracks, and its compressed packets in the order the file holds them.
+ *
+ * <pre>{@code
+ * try (FfDemuxer file = FfDemuxer.open(input);
+ *      FfPacket packet = new FfPacket()) {
+ *     while (file.read(packet)) {
+ *         FfStream stream = file.streams().get(packet.stream());
+ *         ...
+ *     }
+ * }
+ * }</pre>
+ *
+ * <ul>
+ *   <li>One thread at a time, and not the frame thread: opening and reading call {@link FfInput#read}.</li>
+ *   <li>Close it, after its decoders are made: they keep nothing of it.</li>
+ *   <li>Containers: MP4 and MOV, Matroska and WebM, Ogg, MP3, WAV, FLAC, WebVTT and SubRip.</li>
+ * </ul>
+ */
+public final class FfDemuxer implements AutoCloseable {
+
+    /** A time the file does not give. */
+    public static final long NO_TIME = Long.MIN_VALUE;
+
+    private final FfInput input;
+    private final ByteBuffer window = ByteBuffer.allocateDirect(32 * 1024);
+    private final long[] info = new long[4];
+    private List<FfStream> streams;
+    private String format;
+    private long handle;
+
+    private FfDemuxer(FfInput input) {
+        this.input = input;
+    }
+
+    /** Reads the header and enough packets to know every track. */
+    public static FfDemuxer open(FfInput input) throws IOException {
+        Ffmpeg.load();
+        FfDemuxer demuxer = new FfDemuxer(input);
+        demuxer.handle = nOpen(demuxer, demuxer.window, input.length(), input.seekable());
+        if (demuxer.handle == 0) throw new IOException("Out of memory");
+        demuxer.describe();
+        return demuxer;
+    }
+
+    private void describe() {
+        nInfo(handle, info);
+        format = nFormat(handle);
+        List<FfStream> found = new ArrayList<>();
+        for (int i = 0; i < info[3]; i++) {
+            long[] stream = new long[16];
+            nStream(handle, i, stream);
+            found.add(new FfStream(i, stream, nCodec(handle, i), text(i, "language"), text(i, "title")));
+        }
+        streams = Collections.unmodifiableList(found);
+    }
+
+    /** FFmpeg's name for the container, such as {@code mov,mp4,m4a,3gp,3g2,mj2}. */
+    public String format() {
+        return format;
+    }
+
+    /** In microseconds, {@link #NO_TIME} where unknown. */
+    public long duration() {
+        return info[0];
+    }
+
+    /** The first time in the file, which is not always 0. */
+    public long startTime() {
+        return info[1];
+    }
+
+    public long bitRate() {
+        return info[2];
+    }
+
+    /** The tracks found on opening, by index. */
+    public List<FfStream> streams() {
+        return streams;
+    }
+
+    /** A tag of the whole file, such as {@code title} or {@code artist}; empty where it has none. */
+    public String tag(String key) {
+        checkOpen();
+        return text(-1, key);
+    }
+
+    private String text(int stream, String key) {
+        byte[] value = nTag(handle, stream, key);
+        return value == null ? "" : new String(value, StandardCharsets.UTF_8);
+    }
+
+    /** Puts the next packet in {@code packet}; false at the end. */
+    public boolean read(FfPacket packet) throws IOException {
+        checkOpen();
+        boolean read = nRead(handle, packet.handle());
+        packet.refresh();
+        return read;
+    }
+
+    /** Goes to the keyframe at or before {@code time}, in microseconds. Flush every decoder after it. */
+    public void seek(long time) throws IOException {
+        checkOpen();
+        nSeek(handle, time);
+    }
+
+    long handle() {
+        checkOpen();
+        return handle;
+    }
+
+    @Override
+    public void close() {
+        if (handle == 0) return;
+        nClose(handle);
+        handle = 0;
+    }
+
+    private void checkOpen() {
+        if (handle == 0) throw new IllegalStateException("The demuxer is closed");
+    }
+
+    /** Called by the native read callback. */
+    @SuppressWarnings("unused")
+    private int pull(long position, int count) throws IOException {
+        window.clear();
+        window.limit(count);
+        return input.read(position, window);
+    }
+
+    private static native long nOpen(FfDemuxer owner, ByteBuffer window, long length, boolean seekable) throws IOException;
+
+    private static native void nInfo(long handle, long[] out);
+
+    private static native String nFormat(long handle);
+
+    private static native void nStream(long handle, int index, long[] out);
+
+    private static native String nCodec(long handle, int index);
+
+    private static native byte[] nTag(long handle, int index, String key);
+
+    private static native boolean nRead(long handle, long packet) throws IOException;
+
+    private static native void nSeek(long handle, long time) throws IOException;
+
+    private static native void nClose(long handle);
+}

@@ -24,6 +24,8 @@ dependencies {
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
+    // Binds to Java 8's own methods, not a newer JDK's covariant ByteBuffer ones
+    options.release.set(8)
 }
 
 tasks.test {
