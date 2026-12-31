@@ -40,7 +40,7 @@ LIBVA_TAG=2.14.0   # old on purpose: newer headers make FFmpeg call what an olde
 
 DECODERS=h264,vp8,vp9,libdav1d,aac,aac_latm,mp3float,opus,vorbis,flac,webvtt,subrip,ac3,eac3
 DECODERS+=,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,pcm_u8,pcm_alaw,pcm_mulaw
-DEMUXERS=mov,matroska,ogg,mp3,wav,flac,webvtt,srt,mpegts
+DEMUXERS=mov,matroska,ogg,mp3,wav,flac,webvtt,srt,mpegts,aac
 PARSERS=h264,vp8,vp9,av1,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3
 
 build() {
