@@ -39,11 +39,29 @@ public final class FfSurface implements AutoCloseable {
      * Whether decoders opened from now on can keep pictures on the GPU: only where an OpenGL context draws, with
      * {@code adapter} 0, or a Vulkan device, with its card's LUID. One or the other for the process.
      */
-    public static void sharing(boolean on, long adapter) {
+    public static synchronized void sharing(boolean on, long adapter) {
         if (on == sharing) return;
         Ffmpeg.load();
         nSharing(on, adapter);
         sharing = on;
+    }
+
+    /**
+     * Makes the shared device now, so the first picture decoded on the card does not wait for it. After
+     * {@link #sharing}; does nothing where pictures are not shared.
+     *
+     * <pre>{@code
+     * FfSurface.sharing(true, adapter);
+     * FfSurface.prepare();                 // off the frame thread: a few hundred milliseconds
+     * }</pre>
+     */
+    public static void prepare() {
+        if (!sharing) return;
+        try {
+            nPrepare();
+        } catch (UnsatisfiedLinkError e) {
+            // A library built before this: the first decoder makes the device
+        }
     }
 
     /** Takes the picture {@code decoder} holds; false where it holds none on the GPU, and {@code frame.copy} has it. */
@@ -77,6 +95,8 @@ public final class FfSurface implements AutoCloseable {
     }
 
     private static native void nSharing(boolean on, long adapter);
+
+    private static native void nPrepare();
 
     private static native long nHandle(long surface, int plane);
 

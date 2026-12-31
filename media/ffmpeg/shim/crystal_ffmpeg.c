@@ -465,6 +465,12 @@ JNI(void, FfSurface, nSharing)(JNIEnv *env, jclass type, jboolean on, jlong adap
 #endif
 }
 
+JNI(void, FfSurface, nPrepare)(JNIEnv *env, jclass type) {
+#ifdef _WIN32
+    if (sharing) cg_device();
+#endif
+}
+
 /* The held frame split into the surface given, or a new one for 0. 0 where there is no GPU frame held or it cannot be. */
 JNI(jlong, FfSurface, nShare)(JNIEnv *env, jclass type, jlong decoder, jlong surface) {
 #ifdef _WIN32
