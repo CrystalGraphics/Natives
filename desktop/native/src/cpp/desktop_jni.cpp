@@ -260,6 +260,10 @@ NATIVE(jdoubleArray, mediaPoll)(JNIEnv* env, jclass) {
     return out;
 }
 
+NATIVE(void, alert)(JNIEnv*, jclass) {
+    desktop::alert();
+}
+
 NATIVE(jboolean, dialogSupported)(JNIEnv*, jclass) {
     return desktop::dialogSupported();
 }

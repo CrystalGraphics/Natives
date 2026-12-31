@@ -81,6 +81,9 @@ unsigned long dialogThread();
 /** Answers the dialog showing on {@code thread}: false cancels it. False while there is none. */
 bool answerDialog(unsigned long thread, bool accept);
 
+/** The system's alert sound, or nothing where it has none. Any thread. */
+void alert();
+
 // For tests: a hidden window, and what a drag from another program would do to it.
 intptr_t testWindow();
 int testDrop(intptr_t window, const std::vector<Form>& forms, int x, int y, int allowed);

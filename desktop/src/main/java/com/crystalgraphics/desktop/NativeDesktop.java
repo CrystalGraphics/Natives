@@ -80,6 +80,8 @@ final class NativeDesktop {
 
     static native void mediaClear();
 
+    static native void alert();
+
     /** A press's button and position, or null. */
     static native double[] mediaPoll();
 

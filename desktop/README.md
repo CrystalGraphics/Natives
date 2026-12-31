@@ -33,6 +33,7 @@ freedesktop.org's shared-mime-info and Icon Theme specifications. Each source fi
 | File type icons | ✅ | ✅ | ✅ from the desktop's icon theme |
 | A file's own icon, as a program or shortcut has | ✅ | ✅ | no |
 | Media keys and the media card | ✅ | no | no |
+| The system's alert sound | ✅ | ✅ | ✅ the X11 bell, which a desktop may mute |
 | Open dialog, for files or a folder | ✅ | ✅ opens and closes | through the XDG portal |
 
 - **✅ means its tests pass there**, on CI's machines. No test picks a file in the macOS dialog, and CI's Linux has no
@@ -70,6 +71,12 @@ DesktopDrag.pump();                                // once a frame: X11 delivers
 
 A CrystalGraphics or CrystalGUI program never calls this: `runtime/lwjgl/desktop-host` puts it behind `CgClipboard`
 and `CgDragDrop`, which a UI reaches through `UiClipboard` and drag events.
+
+The alert is the sound a blocked dialog makes, at the system's own volume and choice of sound:
+
+```java
+DesktopAlert.play();                               // does nothing where the library doesn't load
+```
 
 The open dialog holds its thread until it is answered, so give it one of its own:
 

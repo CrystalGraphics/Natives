@@ -97,7 +97,8 @@ const size_t LARGEST = 256u * 1024 * 1024;
     X(XSync, int, Display*, int) \
     X(XESetWireToEvent, WireToEvent, Display*, int, WireToEvent) \
     X(XUndefineCursor, int, Display*, Window) \
-    X(XSetErrorHandler, ErrorHandler, ErrorHandler)
+    X(XSetErrorHandler, ErrorHandler, ErrorHandler) \
+    X(XBell, int, Display*, int)
 
 struct Xlib {
 #define DECLARE(name, result, ...) result (*name)(__VA_ARGS__);
