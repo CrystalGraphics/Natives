@@ -1,6 +1,6 @@
 package com.crystalgraphics.media.ffmpeg;
 
-import com.crystalgraphics.media.Dav1d;
+import com.crystalgraphics.media.dav1d.Dav1d;
 import com.crystalgraphics.natives.NativeLibrary;
 
 /**

@@ -1,4 +1,4 @@
-package com.crystalgraphics.media;
+package com.crystalgraphics.media.dav1d;
 
 import com.crystalgraphics.natives.NativeLibrary;
 

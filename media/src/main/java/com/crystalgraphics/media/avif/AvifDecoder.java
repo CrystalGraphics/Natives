@@ -1,6 +1,6 @@
 package com.crystalgraphics.media.avif;
 
-import com.crystalgraphics.media.Dav1d;
+import com.crystalgraphics.media.dav1d.Dav1d;
 import com.crystalgraphics.natives.NativeLibrary;
 
 import java.io.IOException;
