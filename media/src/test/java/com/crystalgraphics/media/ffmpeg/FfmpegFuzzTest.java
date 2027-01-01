@@ -27,6 +27,7 @@ public class FfmpegFuzzTest {
             "h264-aac.mp4", "h264-flac.mkv", "h264-mp3.mov", "vp9-opus.webm", "av1-opus.mkv", "vp8-vorbis.webm", "subs.mkv",
             "aac.m4a", "mp3.mp3", "flac.flac", "opus.ogg", "vorbis.ogg", "pcm16.wav", "pcmf32.wav", "cue.srt", "cue.vtt",
             "ac3.mp4", "eac3.mkv", "hevc.mp4", "hevc10.mp4", "h264-aac.ts", "ass.mkv",
+            "chapters.mka", "cover.m4a",
     };
     private static final int MOST_PACKETS = 400;
     private static final boolean GPU = "1".equals(System.getenv("FFMPEG_FUZZ_GPU"));
@@ -131,6 +132,10 @@ public class FfmpegFuzzTest {
                     }
                 }
                 demuxer.seek(0);
+                for (int i = 0; i < demuxer.chapters().length / 2; i++) demuxer.chapterTitle(i);
+                for (FfStream stream : demuxer.streams()) {
+                    if (stream.isAttachedPicture()) demuxer.attachedPicture(stream.index());
+                }
             } finally {
                 for (FfDecoder decoder : decoders) if (decoder != null) decoder.close();
             }

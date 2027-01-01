@@ -212,6 +212,41 @@ JNI(jbyteArray, FfDemuxer, nTag)(JNIEnv *env, jclass type, jlong handle, jint in
     return out;
 }
 
+/* Start and end of each chapter, in microseconds */
+JNI(jlongArray, FfDemuxer, nChapters)(JNIEnv *env, jclass type, jlong handle) {
+    AVFormatContext *f = PTR(Demuxer, handle)->format;
+    unsigned count = f->nb_chapters > 1000 ? 1000 : f->nb_chapters;
+    jlongArray out = (*env)->NewLongArray(env, count * 2);
+    for (unsigned i = 0; out && i < count; i++) {
+        AVChapter *c = f->chapters[i];
+        jlong times[2] = {micros(c->start, c->time_base), micros(c->end, c->time_base)};
+        (*env)->SetLongArrayRegion(env, out, i * 2, 2, times);
+    }
+    return out;
+}
+
+JNI(jbyteArray, FfDemuxer, nChapterTitle)(JNIEnv *env, jclass type, jlong handle, jint index) {
+    AVFormatContext *f = PTR(Demuxer, handle)->format;
+    if (index < 0 || (unsigned) index >= f->nb_chapters) return NULL;
+    AVDictionaryEntry *tag = av_dict_get(f->chapters[index]->metadata, "title", NULL, 0);
+    if (!tag) return NULL;
+    jsize size = (jsize) strlen(tag->value);
+    jbyteArray out = (*env)->NewByteArray(env, size);
+    if (out) (*env)->SetByteArrayRegion(env, out, 0, size, (const jbyte *) tag->value);
+    return out;
+}
+
+/* A cover: the one packet a stream of disposition "attached picture" holds */
+JNI(jbyteArray, FfDemuxer, nPicture)(JNIEnv *env, jclass type, jlong handle, jint index) {
+    AVFormatContext *f = PTR(Demuxer, handle)->format;
+    if (index < 0 || (unsigned) index >= f->nb_streams) return NULL;
+    AVPacket *p = &f->streams[index]->attached_pic;
+    if (!p->data || p->size <= 0 || p->size > 16 << 20) return NULL;
+    jbyteArray out = (*env)->NewByteArray(env, p->size);
+    if (out) (*env)->SetByteArrayRegion(env, out, 0, p->size, (const jbyte *) p->data);
+    return out;
+}
+
 JNI(jboolean, FfDemuxer, nRead)(JNIEnv *env, jclass type, jlong handle, jlong packet) {
     Demuxer *d = PTR(Demuxer, handle);
     AVPacket *into = PTR(AVPacket, packet);

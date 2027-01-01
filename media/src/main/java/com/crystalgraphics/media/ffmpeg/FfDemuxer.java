@@ -120,6 +120,33 @@ public final class FfDemuxer implements AutoCloseable {
         return value == null ? "" : new String(value, StandardCharsets.UTF_8);
     }
 
+    /** Each chapter's start and end in microseconds, in turn; empty where it has none or the library is older. */
+    public long[] chapters() {
+        checkOpen();
+        try {
+            return nChapters(handle);
+        } catch (UnsatisfiedLinkError older) {
+            return new long[0];
+        }
+    }
+
+    /** The title of chapter {@code index}; empty where it names none. */
+    public String chapterTitle(int index) {
+        checkOpen();
+        byte[] value = nChapterTitle(handle, index);
+        return value == null ? "" : new String(value, StandardCharsets.UTF_8);
+    }
+
+    /** The picture attached as track {@code stream}, such as a cover; null where it has none or the library is older. */
+    public byte[] attachedPicture(int stream) {
+        checkOpen();
+        try {
+            return nPicture(handle, stream);
+        } catch (UnsatisfiedLinkError older) {
+            return null;
+        }
+    }
+
     /** Puts the next packet in {@code packet}; false at the end. */
     public boolean read(FfPacket packet) throws IOException {
         checkOpen();
@@ -172,6 +199,12 @@ public final class FfDemuxer implements AutoCloseable {
     private static native byte[] nExtra(long handle, int index);
 
     private static native byte[] nTag(long handle, int index, String key);
+
+    private static native long[] nChapters(long handle);
+
+    private static native byte[] nChapterTitle(long handle, int index);
+
+    private static native byte[] nPicture(long handle, int index);
 
     private static native boolean nRead(long handle, long packet) throws IOException;
 
