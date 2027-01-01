@@ -334,6 +334,23 @@ static enum AVPixelFormat on_the_gpu(AVCodecContext *context, const enum AVPixel
     return AV_PIX_FMT_NONE;
 }
 
+#ifdef _WIN32
+static int d3d11_takes(const Decoder *d, const GUID *profile, const AVCodecParameters *p, int deep) {
+    AVD3D11VADeviceContext *device = ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx;
+    D3D11_VIDEO_DECODER_DESC desc = {*profile, p->width, p->height, deep ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12};
+    UINT configs = 0;
+    return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(device->video_device, &desc, &configs)) && configs > 0;
+}
+
+/* FFmpeg's av1 decoder has no software half, so it is opened only where the card takes the stream: 8 and 10 bit 4:2:0. */
+static int takes_av1(const Decoder *d, const AVCodecParameters *p) {
+    static const GUID profile0 = {0xb8be4ccb, 0xcf53, 0x46ba, {0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a}};
+    const AVPixFmtDescriptor *format = av_pix_fmt_desc_get(p->format);
+    if (p->profile > AV_PROFILE_AV1_MAIN || (format && format->comp[0].depth > 10)) return 0;
+    return p->width <= 0 || p->height <= 0 || d3d11_takes(d, &profile0, p, format && format->comp[0].depth > 8);
+}
+#endif
+
 /* Whether the card takes this H.265 stream. A device is made for cards that decode no H.265 too, which otherwise shows
  * at the first frame and fails the whole play. Profiles past Main and Main 10 are left to FFmpeg to try, as is macOS,
  * whose VideoToolbox decodes in software where no hardware does. */
@@ -341,16 +358,12 @@ static int takes_h265(const Decoder *d, const AVCodecParameters *p) {
     if (p->width <= 0 || p->height <= 0
             || (p->profile != AV_PROFILE_HEVC_MAIN && p->profile != AV_PROFILE_HEVC_MAIN_10)) return 1;
     int deep = p->profile == AV_PROFILE_HEVC_MAIN_10;
-    void *context = ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx;
 #ifdef _WIN32
     static const GUID main8 = {0x5b11d51b, 0x2f4c, 0x4452, {0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0}};
     static const GUID main10 = {0x107af0e0, 0xef1a, 0x4d19, {0xab, 0xa8, 0x67, 0xa1, 0x63, 0x07, 0x3d, 0x13}};
-    AVD3D11VADeviceContext *device = context;
-    D3D11_VIDEO_DECODER_DESC desc = {deep ? main10 : main8, p->width, p->height, deep ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12};
-    UINT configs = 0;
-    return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(device->video_device, &desc, &configs)) && configs > 0;
+    return d3d11_takes(d, deep ? &main10 : &main8, p, deep);
 #elif defined(__linux__)
-    VADisplay display = ((AVVAAPIDeviceContext *) context)->display;
+    VADisplay display = ((AVVAAPIDeviceContext *) ((AVHWDeviceContext *) d->context->hw_device_ctx->data)->hwctx)->display;
     int (*most)(VADisplay) = (int (*)(VADisplay)) dlsym(libva(), "vaMaxNumEntrypoints");
     VAStatus (*query)(VADisplay, VAProfile, VAEntrypoint *, int *) =
             (VAStatus (*)(VADisplay, VAProfile, VAEntrypoint *, int *)) dlsym(libva(), "vaQueryConfigEntrypoints");
@@ -373,6 +386,32 @@ static void decoder_free(Decoder *d) {
     free(d);
 }
 
+/* A decoder of one kind into d, in place of any tried before. H.265, and FFmpeg's own AV1, decode on the GPU or fail. */
+static int open_decoder(Decoder *d, const AVCodec *codec, const AVStream *s, int threads, int64_t maxPixels, int hardware) {
+    avcodec_free_context(&d->context);
+    av_frame_free(&d->surface);
+    d->shares = 0;
+    d->context = avcodec_alloc_context3(codec);
+    int error = d->context ? avcodec_parameters_to_context(d->context, s->codecpar) : AVERROR(ENOMEM);
+    if (error < 0) return error;
+    d->time_base = s->time_base;
+    d->context->pkt_timebase = s->time_base;
+    d->context->thread_count = threads;
+    d->context->max_pixels = maxPixels;
+    int gpu_only = codec->id == AV_CODEC_ID_HEVC || !strcmp(codec->name, "av1");
+    if (hardware || gpu_only) accelerate(d, codec);
+    if (gpu_only) {
+        d->context->get_format = on_the_gpu;
+        int takes = d->context->hw_device_ctx != NULL;
+        if (takes && codec->id == AV_CODEC_ID_HEVC) takes = takes_h265(d, s->codecpar);
+#ifdef _WIN32
+        if (takes && codec->id == AV_CODEC_ID_AV1) takes = takes_av1(d, s->codecpar);
+#endif
+        if (!takes) return AVERROR(ENOSYS);
+    }
+    return avcodec_open2(d->context, codec, NULL);
+}
+
 JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index, jint threads, jlong maxPixels,
                              jint rate, jint channels, jboolean hardware) {
     AVStream *s = PTR(Demuxer, demuxer)->format->streams[index];
@@ -383,21 +422,14 @@ JNI(jlong, FfDecoder, nOpen)(JNIEnv *env, jclass type, jlong demuxer, jint index
     }
     Decoder *d = calloc(1, sizeof *d);
     if (!d) return 0;
-    d->context = avcodec_alloc_context3(codec);
-    int error = d->context ? avcodec_parameters_to_context(d->context, s->codecpar) : AVERROR(ENOMEM);
-    if (error >= 0) {
-        d->time_base = s->time_base;
-        d->rate = rate;
-        d->channels = channels;
-        d->context->pkt_timebase = s->time_base;
-        d->context->thread_count = threads;
-        d->context->max_pixels = maxPixels;
-        int gpu_only = codec->id == AV_CODEC_ID_HEVC;
-        if (hardware || gpu_only) accelerate(d, codec);
-        if (gpu_only) d->context->get_format = on_the_gpu;
-        int refused = gpu_only && (!d->context->hw_device_ctx || !takes_h265(d, s->codecpar));
-        error = refused ? AVERROR(ENOSYS) : avcodec_open2(d->context, codec, NULL);
-    }
+    d->rate = rate;
+    d->channels = channels;
+    int error = AVERROR(ENOSYS);
+#ifdef _WIN32
+    const AVCodec *av1 = hardware && codec->id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("av1") : NULL;
+    if (av1) error = open_decoder(d, av1, s, threads, maxPixels, 1);
+#endif
+    if (error < 0) error = open_decoder(d, codec, s, threads, maxPixels, hardware);
     if (error < 0) {
         decoder_free(d);
         throw_io(env, codec->name, error);

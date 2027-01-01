@@ -45,7 +45,7 @@ public class FfmpegTest {
     /** On the GPU where there is a decoder, in software where not: the same frames either way. */
     @Test
     public void hardwareDecodesAsSoftwareDoes() throws IOException {
-        for (String name : new String[] {"h264-aac.mp4", "vp9-opus.webm", "vp9-256.webm"}) {
+        for (String name : new String[] {"h264-aac.mp4", "vp9-opus.webm", "vp9-256.webm", "av1-256.webm"}) {
             double[] software = luma(name, false), hardware = luma(name, true);
             assertEquals(name + " frames", software[0], hardware[0], 0);
             assertEquals(name + " brightness", software[1], hardware[1], 2);

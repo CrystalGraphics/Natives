@@ -19,7 +19,7 @@ This module decodes. Playing a file on screen, with sound, seeking and controls,
 | Subtitles | WebVTT and SubRip by FFmpeg; ASS and SSA by libass |
 
 H.265 decodes through D3D11VA on Windows, VA-API on Linux and VideoToolbox on macOS, and not at all where that cannot:
-opening it throws. On Windows, H.264 and VP9 can decode on the GPU too. Everything else decodes on the CPU.
+opening it throws. On Windows, H.264, VP9 and AV1 can decode on the GPU too. Everything else decodes on the CPU.
 
 On Windows a GPU-decoded picture can also stay on the card (`FfSurface`): `shim/d3d_share.c` splits it into its planes
 in Direct3D and shares them with OpenGL through `WGL_NV_DX_interop2`.

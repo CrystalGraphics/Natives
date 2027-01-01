@@ -42,7 +42,7 @@ public final class FfDecoder implements AutoCloseable {
     }
 
     /**
-     * @param hardware decode on the GPU where the platform and the stream allow (H.264 and VP9 on Windows),
+     * @param hardware decode on the GPU where the platform and the stream allow (H.264, VP9 and AV1 on Windows),
      *                 in software where not. H.265 ignores it: only the OS decodes it, and opening throws where it cannot.
      *                 Frames arrive in memory either way; {@link #hardware()} says which.
      */

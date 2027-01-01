@@ -54,11 +54,13 @@ build() {
         *) echo "no platform $platform" >&2; exit 1 ;;
     esac
     echo "== $platform"
-    # H.265 is decoded by the OS or not at all. H.264 and VP9 use the GPU on Windows alone
+    # H.265 is decoded by the OS or not at all. H.264, VP9 and AV1 use the GPU on Windows alone
     local hw decoders=$DECODERS,hevc parsers=$PARSERS,hevc ldflags="-s -Wl,--gc-sections"
     case $os in
-        mingw32) hw=(--enable-d3d11va
-                     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,hevc_d3d11va,hevc_d3d11va2) ;;
+        # av1 is FFmpeg's own decoder, which only drives the GPU: libdav1d stays the software one
+        mingw32) decoders+=,av1
+                 hw=(--enable-d3d11va
+                     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,hevc_d3d11va,hevc_d3d11va2,av1_d3d11va,av1_d3d11va2) ;;
         linux) hw=(--enable-vaapi --enable-hwaccel=hevc_vaapi) ;;
         darwin) hw=(--enable-videotoolbox --enable-hwaccel=hevc_videotoolbox) ldflags="-Wl,-dead_strip" ;;
     esac
