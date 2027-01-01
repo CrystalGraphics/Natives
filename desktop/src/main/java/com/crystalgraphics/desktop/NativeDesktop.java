@@ -84,6 +84,8 @@ final class NativeDesktop {
 
     static native void alert();
 
+    static native void pinSound(boolean pinned);
+
     /** A press's button and position, or null. */
     static native double[] mediaPoll();
 

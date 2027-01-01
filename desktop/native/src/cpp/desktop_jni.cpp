@@ -268,6 +268,10 @@ NATIVE(void, alert)(JNIEnv*, jclass) {
     desktop::alert();
 }
 
+NATIVE(void, pinSound)(JNIEnv*, jclass, jboolean pinned) {
+    desktop::pinSound(pinned);
+}
+
 NATIVE(jboolean, dialogSupported)(JNIEnv*, jclass) {
     return desktop::dialogSupported();
 }

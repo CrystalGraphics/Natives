@@ -88,6 +88,8 @@ bool answerDialog(unsigned long thread, bool accept);
 
 /** The system's alert sound, or nothing where it has none. Any thread. */
 void alert();
+/** Windows' sound for a window pinned or unpinned; nothing elsewhere. Any thread. */
+void pinSound(bool pinned);
 
 // For tests: a hidden window, and what a drag from another program would do to it.
 intptr_t testWindow();
