@@ -80,6 +80,8 @@ final class NativeDesktop {
 
     static native void mediaClear();
 
+    static native boolean keepAwake(int level);
+
     static native void alert();
 
     /** A press's button and position, or null. */

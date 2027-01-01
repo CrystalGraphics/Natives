@@ -4,7 +4,10 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * The system's media controls for a window: the keyboard's play/pause key, and the card by the volume slider with a
- * title, a picture and a seek bar. Windows only so far.
+ * title, a picture and a seek bar. Windows' SystemMediaTransportControls, macOS's Now Playing, Linux's MPRIS (the last
+ * two untested, and with no picture).
+ *
+ * <p>{@link #keepAwake} keeps the machine, or its screen, from sleeping while something plays.</p>
  *
  * <p>Show what is playing, then once a frame take what was pressed:</p>
  *
@@ -31,6 +34,10 @@ public final class DesktopMediaControls {
     public static final int STOP = 3;
     public static final int SEEK = 4;
 
+    public static final int AWAKE_NOT = 0;
+    public static final int AWAKE_SYSTEM = 1;
+    public static final int AWAKE_DISPLAY = 2;
+
     public static final class Press {
         public final int button;
         /** Where to, in seconds, for {@link #SEEK}. */
@@ -46,7 +53,7 @@ public final class DesktopMediaControls {
     }
 
     public static boolean isAvailable() {
-        return System.getProperty("os.name").startsWith("Windows") && NativeDesktop.available();
+        return NativeDesktop.available();
     }
 
     /**
@@ -70,6 +77,14 @@ public final class DesktopMediaControls {
 
     public static void clear() {
         if (isAvailable()) NativeDesktop.mediaClear();
+    }
+
+    /**
+     * How awake to keep the machine from now: {@link #AWAKE_NOT} as it pleases, {@link #AWAKE_SYSTEM} from sleeping,
+     * {@link #AWAKE_DISPLAY} its screen on too. False where the system would not.
+     */
+    public static boolean keepAwake(int level) {
+        return isAvailable() && NativeDesktop.keepAwake(level);
     }
 
     /** The oldest press not yet taken, or null. */

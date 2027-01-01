@@ -251,6 +251,10 @@ NATIVE(void, mediaClear)(JNIEnv*, jclass) {
     desktop::mediaClear();
 }
 
+NATIVE(jboolean, keepAwake)(JNIEnv*, jclass, jint level) {
+    return desktop::keepAwake(level);
+}
+
 NATIVE(jdoubleArray, mediaPoll)(JNIEnv* env, jclass) {
     desktop::MediaPress press;
     if (!desktop::mediaPoll(press)) return nullptr;

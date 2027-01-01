@@ -66,6 +66,11 @@ bool mediaArtwork(intptr_t window, const std::string& image);
 void mediaClear();
 bool mediaPoll(MediaPress& out);
 
+/** How awake to keep the machine: as it pleases, from sleeping, or its screen on too. */
+enum { AWAKE_NOT = 0, AWAKE_SYSTEM = 1, AWAKE_DISPLAY = 2 };
+/** False where the system would not. Any thread, one at a time. */
+bool keepAwake(int level);
+
 /** The system's own open dialog. Names, patterns and paths are UTF-8; patterns are {@code *.png;*.jpg}. */
 struct DialogRequest {
     std::string title, folder;
